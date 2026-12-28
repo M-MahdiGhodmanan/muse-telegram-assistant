@@ -9,9 +9,12 @@
 > معماری در یک خط: یک Cloudflare Worker (وبهوک + Queue + D1) آپدیت‌ها را می‌گیرد، نوتیف وضعیت زنده نشان می‌دهد و تسک‌ها را از طریق صف پرسش طولانی ۵۵ ثانیه‌ای به پردازشگر Muse تحویل می‌دهد. Workers AI عنوان فوری، تبدیل ویس به متن، خلاصه و ترجمه را انجام می‌دهد (بدون ساخت تصویر). ویجت‌ها و sessionهای موازی رشته‌ها در کد هستند اما با پرچم خاموش. شروع سریع کامل: [docs/fa/quickstart.md](docs/fa/quickstart.md).
 
 ## شروع سریع
+
 ۱. نیازمندی‌ها و هزینه‌ها: [docs/fa/requirements.md](docs/fa/requirements.md)
+
 ۲. از صفر تا اولین پاسخ: [docs/fa/quickstart.md](docs/fa/quickstart.md)
 ۳. معماری و قرارداد یکپارچه‌سازی Muse: [docs/fa/architecture.md](docs/fa/architecture.md) و [docs/fa/integration-contract.md](docs/fa/integration-contract.md)
+
 ۴. پیکربندی: [docs/fa/configuration.md](docs/fa/configuration.md) و `config.example.json`
 
 ## ساختار پروژه

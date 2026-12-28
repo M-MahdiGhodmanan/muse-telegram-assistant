@@ -7,9 +7,12 @@ A private, owner-only Telegram assistant bot powered by Muse and Cloudflare Work
 > Architecture in one line: a Cloudflare Worker (webhook + Queue + D1) receives updates, shows a live status notification, and hands tasks to a Muse processor through a 55-second long-poll queue. Workers AI provides instant titles, voice transcription, summary and translation (no image generation). Widgets and parallel thread sessions ship in code behind OFF flags. Full quickstart: [docs/quickstart.md](docs/quickstart.md).
 
 ## Quickstart
+
 1. Requirements and costs: [docs/requirements.md](docs/requirements.md)
+
 2. Zero to first reply: [docs/quickstart.md](docs/quickstart.md)
 3. Architecture and the Muse integration contract: [docs/architecture.md](docs/architecture.md) and [docs/integration-contract.md](docs/integration-contract.md)
+
 4. Configuration: [docs/configuration.md](docs/configuration.md) and `config.example.json`
 
 ## Layout

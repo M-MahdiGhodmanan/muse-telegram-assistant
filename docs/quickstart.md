@@ -1,13 +1,126 @@
 # Quickstart: zero to first reply
 
-1. BotFather: `/newbot`, save the token. Note your numeric Telegram user ID (e.g. via @userinfobot). Expected: token like `123456:ABC...` (never commit it).
-2. Cloudflare: create Queue `telegram-assistant-inbox`, D1 `telegram-assistant-state`; note account ID, queue ID, D1 ID, workers.dev subdomain.
-3. Copy `config.example.json` to `src/worker/config.json` (git-ignored, chmod 600). Fill every CHANGE_ME/YOUR_ value; owner ids must be your real numeric IDs (0 denies everyone). Generate long random webhook path/secret and pull secret.
-4. Build: `python3 src/worker/build_worker.py` then `node --check src/worker/worker.js`. Expected: JSON summary with your worker URL.
-5. Deploy with `src/client/deploy.py` (reference path uses the Muse Cloudflare connector; see wrangler.example.toml for the equivalent bindings). Set Worker secret `TELEGRAM_BOT_TOKEN`.
-6. Register webhook: `setWebhook` to `webhook_url` with `secret_token` = webhook_secret and the allowed_updates listed in docs/configuration.md. Verify with `getWebhookInfo` (pending_update_count should drain).
-7. Start the processor side: run ingest long-poll (`src/client/ingest.py --wait 55`) under your Muse hook/scheduler, with `templates/processor-template.md` as the task instructions. Verify `/health` on the worker returns ok.
-8. Test: send the bot a message from the owner account. Expected: instant status notification with task title, draft subtask while processing, final reply, notification removed. Send from a non-owner account: expected silence/denial. Send a steering note mid-task: expected 👀 reaction only, no new notification.
-9. Optional: `/dashboard`, `/app` miniapp, channel posting (make bot channel admin first), voice messages.
+Nine steps, in order. Each step says what to do and what you should see
+when it worked.
 
-Failures: see docs/troubleshooting.md. Teardown: delete webhook, Worker, Queue, D1, and revoke the bot token in BotFather.
+## 1. Create the bot in BotFather
+
+- Open BotFather in Telegram and send `/newbot`.
+- Save the bot token it gives you.
+- Note your numeric Telegram user ID (for example via @userinfobot).
+
+**Expected result:** a token like `123456:ABC...`.
+
+> Never commit the token. It goes in a Worker secret in step 5.
+
+## 2. Create the Cloudflare Queue and D1 database
+
+- Create a Queue named `telegram-assistant-inbox`.
+- Create a D1 database named `telegram-assistant-state`.
+- Note your account ID, queue ID, D1 ID, and workers.dev subdomain.
+
+**Expected result:** both resources exist in your Cloudflare account and
+you have their IDs ready for the config file.
+
+## 3. Create your config file
+
+Copy the example config and lock down its permissions:
+
+```bash
+cp config.example.json src/worker/config.json
+chmod 600 src/worker/config.json
+```
+
+- The file is git-ignored, so it stays on your machine only.
+- Fill in every `CHANGE_ME` / `YOUR_` value.
+- Owner IDs must be your real numeric Telegram IDs — `0` denies everyone.
+- Generate a long random webhook path, webhook secret, and pull secret.
+
+**Expected result:** no placeholder values remain in `config.json`.
+
+## 4. Build the Worker
+
+```bash
+python3 src/worker/build_worker.py
+node --check src/worker/worker.js
+```
+
+**Expected result:** the build prints a JSON summary with your Worker URL,
+and the syntax check passes silently.
+
+## 5. Deploy the Worker
+
+Deploy with the deploy script:
+
+```bash
+python3 src/client/deploy.py
+```
+
+- The reference path uses the Muse Cloudflare connector.
+- See `wrangler.example.toml` for the equivalent bindings if you deploy
+  with Wrangler instead.
+- Set the Worker secret `TELEGRAM_BOT_TOKEN` to the token from step 1.
+
+**Expected result:** the Worker is live at your workers.dev URL with the
+bot token stored as a secret, not in code.
+
+## 6. Register the webhook
+
+- Call Telegram's `setWebhook` with:
+  - URL: your `webhook_url` from the config
+  - `secret_token`: your webhook secret
+  - `allowed_updates`: the list in [configuration.md](configuration.md)
+- Verify with `getWebhookInfo`.
+
+**Expected result:** `pending_update_count` drains to zero.
+
+## 7. Start the processor side
+
+Run the ingest long-poll under your Muse hook or scheduler:
+
+```bash
+python3 src/client/ingest.py --wait 55
+```
+
+- Use `templates/processor-template.md` as the task instructions.
+- Verify the Worker health endpoint:
+
+```bash
+curl https://<your-worker>.workers.dev/health
+```
+
+**Expected result:** `/health` returns ok, and ingest is waiting for tasks.
+
+## 8. Test the bot
+
+Send the bot a message from the owner account.
+
+**Expected result:**
+
+- An instant status notification with the task title.
+- A draft subtask while the task is processing.
+- The final reply, then the notification is removed.
+
+Then check the two guardrails:
+
+- Send a message from a non-owner account.
+
+  **Expected result:** silence or denial — never a task.
+
+- Send a steering note while a task is running.
+
+  **Expected result:** a 👀 reaction only, no new notification.
+
+## 9. Optional extras
+
+- `/dashboard` — text dashboard with usage and status.
+- `/app` — private mini-app dashboard.
+- Channel posting — make the bot a channel admin first.
+- Voice messages — transcribed by Workers AI.
+
+---
+
+**Something failed?** See [troubleshooting.md](troubleshooting.md).
+
+**Teardown:** delete the webhook, Worker, Queue, and D1 database, then
+revoke the bot token in BotFather.
