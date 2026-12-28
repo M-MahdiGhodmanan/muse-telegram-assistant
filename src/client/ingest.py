@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+import importlib.util, json, os, sys, tempfile
+BASE=os.environ.get('BOT_HOME',os.path.dirname(os.path.abspath(__file__)))
+QUEUE=os.path.join(BASE,'telegram-queue')
+spec=importlib.util.spec_from_file_location('client',os.path.join(BASE,'client.py'))
+client=importlib.util.module_from_spec(spec);spec.loader.exec_module(client)
+for d in ['pending','processing','done','events','control']:
+    os.makedirs(os.path.join(QUEUE,d),exist_ok=True)
+wait_s=0
+if '--wait' in sys.argv:
+    try: wait_s=max(0,min(55,int(sys.argv[sys.argv.index('--wait')+1])))
+    except Exception: wait_s=0
+try:
+    status,data=client.muse('/muse/pull',body={'wait_ms':wait_s*1000},timeout=wait_s+15)
+except Exception as e:
+    print(json.dumps({'ok':False,'error':type(e).__name__}));sys.exit(0)
+item=data.get('item') if isinstance(data,dict) else None
+if not item:
+    print(json.dumps({'ok':True,'item':None,'counts':data.get('counts',{})}));sys.exit(0)
+uid=str(item['update_id'])
+kind=item.get('kind') or 'task'
+target_dir=os.path.join(QUEUE,'events' if kind=='event' else 'pending')
+existing=[os.path.join(QUEUE,d,uid+'.json') for d in ['pending','processing','done','events'] if os.path.exists(os.path.join(QUEUE,d,uid+'.json'))]
+if not existing:
+    record=dict(item.get('payload') or {})
+    record['_cloudflare']={'kind':kind,'status_message_id':item.get('status_message_id'),'summary':item.get('summary'),'thread_id':item.get('thread_id'),'session':item.get('session',0),'ingested':True}
+    if item.get('status_message_id'): record['status_message_id']=item['status_message_id']
+    fd,tmp=tempfile.mkstemp(dir=target_dir,prefix='.'+uid+'-',suffix='.tmp')
+    with os.fdopen(fd,'w') as f: json.dump(record,f,ensure_ascii=False);f.flush();os.fsync(f.fileno())
+    os.chmod(tmp,0o600);os.replace(tmp,os.path.join(target_dir,uid+'.json'))
+try:
+    client.muse('/muse/ack',body={'update_id':item['update_id'],'lease_token':item['lease_token']})
+except Exception:
+    pass
+if kind=='task' and item.get('status_message_id'):
+    try:
+        def session_of(path):
+            try:
+                rec=json.load(open(path))
+                return int((rec.get('_cloudflare') or {}).get('session') or (rec.get('message') or {}).get('message_thread_id') or 0)
+            except Exception:
+                return 0
+        my_session=int(item.get('session') or 0)
+        processing=[f for f in os.listdir(os.path.join(QUEUE,'processing')) if f.endswith('.json')]
+        pending=sorted([f for f in os.listdir(os.path.join(QUEUE,'pending')) if f.endswith('.json')],key=lambda f:int(f[:-5]))
+        same_processing=[f for f in processing if session_of(os.path.join(QUEUE,'processing',f))==my_session]
+        ahead=sum(1 for f in pending if int(f[:-5])<item['update_id'] and session_of(os.path.join(QUEUE,'pending',f))==my_session)
+        # Stage detail shown in the owner's status notification.
+        detail='Queued in this thread, waiting for the previous task to finish' if same_processing else ('Queued in this thread; '+str(ahead)+' task(s) ahead' if ahead else 'Reached the Muse queue; Lydia is waking up')
+        client.muse('/muse/stage',body={'update_id':item['update_id'],'current':4,'detail':detail})
+    except Exception:
+        pass
+print(json.dumps({'ok':True,'item':{'update_id':item['update_id'],'kind':kind},'counts':data.get('counts',{})}))

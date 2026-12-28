@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+import json, os, subprocess, sys
+BASE=os.environ.get('BOT_HOME',os.path.dirname(os.path.abspath(__file__)))
+CFG=json.load(open(os.path.join(BASE,'config.json')))
+def call(path,method='GET',body=None,headers=None,timeout=15):
+    lines=[f'url = "{CFG["worker_url"]}{path}"',f'request = "{method}"','silent','show-error',f'max-time = {timeout}','header = "content-type: application/json"','write-out = "\\n%{http_code}"']
+    for k,v in (headers or {}).items(): lines.append(f'header = "{k}: {v}"')
+    if body is not None: lines.append('data = '+json.dumps(json.dumps(body)))
+    r=subprocess.run(['curl','--config','-'],input='\n'.join(lines),text=True,capture_output=True,timeout=timeout+10)
+    if r.returncode: raise RuntimeError(r.stderr.strip() or 'curl failed')
+    text,code=r.stdout.rsplit('\n',1)
+    return int(code),json.loads(text) if text else {}
+def muse(path,method='POST',body=None,timeout=15):
+    return call(path,method,body if body is not None else {},{'authorization':'Bearer '+CFG['pull_secret']},timeout=timeout)
+def show(result): print(json.dumps(result[1],ensure_ascii=False))
+if __name__=='__main__':
+    cmd=sys.argv[1] if len(sys.argv)>1 else 'stats'
+    if cmd in ('draft-flag','miniapp-flag','widget-flag','ai-flag','parallel-flag','steer-flag'): show(muse('/muse/'+cmd,body={'enabled':sys.argv[2] in ('1','on','true')}))
+    elif cmd=='stats': print(json.dumps(muse('/muse/stats','GET')[1],ensure_ascii=False))
+    elif cmd=='pull': print(json.dumps(muse('/muse/pull')[1],ensure_ascii=False))
+    elif cmd=='ack': print(json.dumps(muse('/muse/ack',body={'update_id':int(sys.argv[2]),'lease_token':sys.argv[3]})[1],ensure_ascii=False))
+    elif cmd=='stage': print(json.dumps(muse('/muse/stage',body={'update_id':int(sys.argv[2]),'current':int(sys.argv[3]),'detail':' '.join(sys.argv[4:])})[1],ensure_ascii=False))
+    elif cmd=='finalize':
+        flags=sys.argv[3:]
+        print(json.dumps(muse('/muse/finalize',body={'update_id':int(sys.argv[2]),'text':sys.stdin.read(),'parse_mode':'RICH' if '--rich' in flags else ('HTML' if '--html' in flags else None),'quick':'--no-quick' not in flags})[1],ensure_ascii=False))
+    elif cmd=='reminder-create':
+        # reminder-create <due_iso_with_offset> <reminder|channel_post> <text...>
+        from datetime import datetime
+        due=int(datetime.fromisoformat(sys.argv[2]).timestamp()*1000)
+        print(json.dumps(muse('/muse/reminder',body={'action':'create','due_at':due,'kind':sys.argv[3],'text':' '.join(sys.argv[4:])})[1],ensure_ascii=False))
+    elif cmd=='reminder-list': print(json.dumps(muse('/muse/reminder',body={'action':'list'})[1],ensure_ascii=False))
+    elif cmd=='reminder-cancel': print(json.dumps(muse('/muse/reminder',body={'action':'cancel','id':int(sys.argv[2])})[1],ensure_ascii=False))
+    elif cmd=='reminder-edit':
+        # reminder-edit <id> <due_iso_with_offset|-> [text...]
+        from datetime import datetime
+        body={'action':'edit','id':int(sys.argv[2])}
+        if sys.argv[3]!='-': body['due_at']=int(datetime.fromisoformat(sys.argv[3]).timestamp()*1000)
+        if len(sys.argv)>4: body['text']=' '.join(sys.argv[4:])
+        print(json.dumps(muse('/muse/reminder',body=body)[1],ensure_ascii=False))
+    elif cmd=='reminders-run': print(json.dumps(muse('/muse/reminders-run')[1],ensure_ascii=False))
+    elif cmd=='checklist-create':
+        # checklist-create <title> <item1,item2,...>
+        items=[x.strip() for x in ' '.join(sys.argv[3:]).split(',') if x.strip()]
+        print(json.dumps(muse('/muse/checklist',body={'action':'create','title':sys.argv[2],'items':items})[1],ensure_ascii=False))
+    elif cmd=='checklist-list': print(json.dumps(muse('/muse/checklist',body={'action':'list'})[1],ensure_ascii=False))
+    elif cmd=='topics': print(json.dumps(muse('/muse/topics',body={'action':sys.argv[2] if len(sys.argv)>2 else 'ensure','keep':[int(x) for x in sys.argv[3:]]})[1],ensure_ascii=False))
+    elif cmd=='delete-status': print(json.dumps(muse('/muse/delete-status',body={'update_id':int(sys.argv[2])})[1],ensure_ascii=False))
+    elif cmd=='context': print(json.dumps(muse('/muse/context',body={'update_id':int(sys.argv[2])})[1],ensure_ascii=False))
+    elif cmd=='summary': print(json.dumps(muse('/muse/summary',body={'update_id':int(sys.argv[2]),'title':' '.join(sys.argv[3:])})[1],ensure_ascii=False))
+    elif cmd=='draft': print(json.dumps(muse('/muse/draft',body={'update_id':int(sys.argv[2]),'text':sys.stdin.read()})[1],ensure_ascii=False))
+    elif cmd=='subtask': print(json.dumps(muse('/muse/draft',body={'update_id':int(sys.argv[2]),'text':' '.join(sys.argv[3:])})[1],ensure_ascii=False))
+    elif cmd=='task-state': print(json.dumps(muse('/muse/task-state',body={'update_id':int(sys.argv[2])})[1],ensure_ascii=False))
+    elif cmd=='miniapp-menu': print(json.dumps(muse('/muse/miniapp-menu')[1],ensure_ascii=False))
+    elif cmd=='dashboard': print(json.dumps(muse('/muse/dashboard')[1],ensure_ascii=False))
+    elif cmd=='ai-test': print(json.dumps(muse('/muse/ai-test',body={'kind':sys.argv[2] if len(sys.argv)>2 else 'title','text':' '.join(sys.argv[3:])},timeout=60)[1],ensure_ascii=False))
+    elif cmd=='sessions': print(json.dumps(muse('/muse/sessions')[1],ensure_ascii=False))
+    elif cmd=='steer': print(json.dumps(muse('/muse/steer',body={'update_id':int(sys.argv[2])})[1],ensure_ascii=False))
+    elif cmd=='steer-repair': print(json.dumps(muse('/muse/steer-repair')[1],ensure_ascii=False))
+    elif cmd=='control': print(json.dumps(muse('/muse/control',body={'update_id':int(sys.argv[2])})[1],ensure_ascii=False))
+    else: print('usage: stats|pull|ack <id> <lease>|stage <id> <1-7> [detail]|summary <id> <short clean English title, no trailing ellipsis>|subtask <id> <short subtask text, no trailing ellipsis>|draft <id> (text on stdin)|draft-flag on|off|finalize <id> [--html|--rich] [--no-quick] (text on stdin)|delete-status <id>|context <id>|control <id>|reminder-create <due_iso> <reminder|channel_post> <text>|reminder-list|reminder-cancel <id>|reminder-edit <id> <due_iso|-> [text]|reminders-run|checklist-create <title> <items,comma>|checklist-list|topics [ensure|list]|dashboard|ai-flag on|off|ai-test title|summary|translate [text]|parallel-flag on|off|miniapp-flag on|off|miniapp-menu|steer-flag on|off|sessions|steer <id>|steer-repair')
