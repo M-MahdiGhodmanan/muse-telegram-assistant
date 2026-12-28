@@ -1,0 +1,4 @@
+# Operations
+Health: GET /health; dashboard /dashboard; client.py stats/sessions. Watchdog: periodic check of worker health, queue stats, webhook info (with timeout; health+queue stats suffice if webhook info hangs), local queue, usage snapshot refresh. Cloudflare usage numbers are self-counted by the Worker (cf_counters, UTC day) — an estimate, not billing.
+Offline processor: tasks wait in D1/local queue; status shows queue stage; nothing is lost. Duplicate updates: idempotent. Stuck task: cancel from notification/dashboard; unseen steering becomes next task.
+Rotate secrets: new webhook path/secret + pull secret in config.json, rebuild, redeploy, re-register webhook; rotate bot token in BotFather + Worker secret. Rollback: redeploy previous worker.js build; flags flip without deploy. Data: messages/tasks/reminders/checklists persist in D1; delete by clearing tables (back up first); voice content is sent to Workers AI for transcription.

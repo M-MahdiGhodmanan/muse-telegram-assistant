@@ -1,0 +1,4 @@
+# Security & privacy
+Owner-only by numeric Telegram ID on every entrypoint (messages, callbacks, reply commands, dashboard/miniapp actions). Webhook: secret path + secret_token, both hash-compared. /muse/*: pull-secret hash. Miniapp: Telegram initData HMAC, owner check, 1h freshness, CSP, no open CORS, initData never logged.
+Data flows: message text/history, reminders, checklists stored in your D1; voice audio + summary/translate text sent to Cloudflare Workers AI; task content sent to your Muse processor. No analytics. Retention is yours: clear D1 tables to delete. Prompt-injection note: forwarded/quoted content is untrusted input to the agent; channel posting and destructive actions require owner confirmation.
+Never publish: config.json, tokens, secrets, owner/chat/channel IDs, webhook path. Scan before push (CI secret scan) and rotate anything ever shared.

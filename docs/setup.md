@@ -1,0 +1,2 @@
+# Setup
+The ordered path is docs/quickstart.md. Reference deploy path: src/client/deploy.py via the Muse Cloudflare connector (creates/updates Worker, Queue consumer, D1 schema, cron, subdomain; AI binding included). Wrangler users: mirror wrangler.example.toml bindings and set TELEGRAM_BOT_TOKEN as a secret. D1 schema is created idempotently by the Worker (ensureSchema) and deploy script; no manual migration step for v0.1. Verify: /health ok, getWebhookInfo clean, owner test message completes all six stages, non-owner denied.
