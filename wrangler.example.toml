@@ -1,0 +1,21 @@
+# Reference only: the supported deploy path is src/client/deploy.py (Muse Cloudflare connector).
+# If you deploy with Wrangler instead, mirror these bindings exactly.
+name = "telegram-assistant-webhook"
+main = "src/worker/worker.js"
+compatibility_date = "2026-01-01"
+[triggers]
+crons = ["* * * * *"]
+[[queues.producers]]
+queue = "telegram-assistant-inbox"
+binding = "QUEUE"
+[[queues.consumers]]
+queue = "telegram-assistant-inbox"
+max_batch_size = 10
+max_retries = 10
+[[d1_databases]]
+binding = "DB"
+database_name = "telegram-assistant-state"
+database_id = "YOUR_D1_DATABASE_ID"
+[ai]
+binding = "AI"
+# Secret (never in this file): TELEGRAM_BOT_TOKEN via `wrangler secret put`

@@ -1,0 +1,5 @@
+# Configuration
+All deployer values live in `config.json` (git-ignored) based on config.example.json: account_id, subdomain, worker/queue/d1 names+ids, webhook_path, webhook_secret, pull_secret, owner_user_id, owner_chat_id, bot_id, bot_username, channel_username, worker_url, webhook_url. Bot token is ONLY the Worker secret TELEGRAM_BOT_TOKEN.
+Flags (settings table, client.py *-flag on|off): draft on, ai on, miniapp on, widget OFF, parallel OFF, steer on. Changing flags needs no redeploy.
+allowed_updates: message, edited_message, channel_post, edited_channel_post, callback_query, poll, poll_answer, my_chat_member, chat_member, chat_join_request, chat_boost, removed_chat_boost, message_reaction, message_reaction_count, stopped_message_generation. Widget updates are intentionally not subscribed while widgets are off.
+BotFather checklist: commands /start /help /dashboard /app /status /queue /channel /cancel /reminders /topics /checklists; menu button = miniapp Dashboard (optional); channel admin + post permission for channel posting; threaded mode only if enabling parallel sessions.

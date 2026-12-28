@@ -1,0 +1,11 @@
+config.json
+.env*
+*.db
+backups/
+logs/
+.wrangler/
+__pycache__/
+*.pyc
+telegram-queue/
+*.lock
+usage-snapshot.stamp

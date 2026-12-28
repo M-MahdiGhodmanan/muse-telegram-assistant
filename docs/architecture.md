@@ -1,0 +1,5 @@
+# Architecture
+Telegram -> Cloudflare Worker webhook (secret path + secret_token, owner check) -> D1 task record + Queue job -> status notification (single per session) -> Muse side long-polls `/muse/pull` (wait up to 55s) -> ingest writes local queue -> processor (Muse) runs task, posts subtask draft + title, checks steering notes/cancel -> finalize sends final reply and deletes notification.
+Six stages shown to the user: received, validated/stored, transferred to Muse queue, Lydia wakes/picks up, doing the task, sending result.
+State: D1 tables updates, bot_messages (reply chain), settings (flags), reminders, checklists, topics, ai_usage, cf_counters (self-counted usage estimate). Cron every minute: due reminders/scheduled posts. Queue consumer: transcribe/title/draft jobs and ready-marking; ack on success, retry with delay on failure; duplicate update_ids are idempotent by primary key.
+Auth boundaries: owner-only on messages/callbacks/reply commands; miniapp API requires Telegram initData HMAC + owner id + freshness; /muse/* requires pull secret hash match; webhook requires secret path hash + secret_token hash.

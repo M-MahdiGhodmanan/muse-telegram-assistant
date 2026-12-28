@@ -1,0 +1,19 @@
+{
+  "account_id": "YOUR_CLOUDFLARE_ACCOUNT_ID",
+  "subdomain": "your-subdomain",
+  "worker_name": "telegram-assistant-webhook",
+  "queue_name": "telegram-assistant-inbox",
+  "queue_id": "YOUR_QUEUE_ID",
+  "d1_name": "telegram-assistant-state",
+  "d1_id": "YOUR_D1_DATABASE_ID",
+  "webhook_path": "/telegram/CHANGE_ME_RANDOM_PATH",
+  "webhook_secret": "CHANGE_ME_WEBHOOK_SECRET",
+  "pull_secret": "CHANGE_ME_PULL_SECRET",
+  "owner_user_id": 0,
+  "owner_chat_id": 0,
+  "bot_id": 0,
+  "bot_username": "YourBotUsername",
+  "channel_username": null,
+  "worker_url": "https://telegram-assistant-webhook.your-subdomain.workers.dev",
+  "webhook_url": "https://telegram-assistant-webhook.your-subdomain.workers.dev/telegram/CHANGE_ME_RANDOM_PATH"
+}
