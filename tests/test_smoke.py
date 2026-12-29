@@ -29,3 +29,13 @@ def test_flag_defaults_match_docs():
     assert 'settingFlagDefaultOn(env,"steer_enabled")' in src
     assert 'settingFlagDefaultOn(env,"miniapp_enabled")' in src
     assert 'settingFlag(env,"parallel_enabled")' in src
+def test_no_personal_agent_name():
+    # Public template must use the generic agent name, not a personal one.
+    personal="Lyd"+"ia"
+    for base,_,files in os.walk(ROOT):
+        if ".git" in base or "__pycache__" in base: continue
+        for f in files:
+            if f=="test_smoke.py" or f.endswith(".pyc"): continue
+            t=open(os.path.join(base,f),encoding="utf-8",errors="ignore").read()
+            assert personal not in t, os.path.join(base,f)
+    assert "Hello! I am Muse" in read("src/worker/worker.js")

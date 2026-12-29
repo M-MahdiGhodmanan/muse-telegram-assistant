@@ -169,7 +169,7 @@ function buttons(updateId,expanded=false){return {inline_keyboard:[[{text:"🛑 
 const SEP="━━━━━━━━━━━━━━";
 function summary(update){const m=update.message||update.edited_message||update.channel_post||update.edited_channel_post||{};const t=(m.text||m.caption||"").trim().replace(/\s+/g," ");if(t)return t.slice(0,120);if(update.callback_query){const a={"act:sum":"Summarizing the previous answer","act:tr":"Translating the previous answer","act:post":"Turning the previous answer into a channel post","act:mem":"Saving the previous answer to memory"}[update.callback_query.data];return a||"Button selection";}for(const k of ["photo","document","video","audio","voice","animation","video_note","sticker","location","venue","contact","poll","dice","checklist"])if(m[k])return `${k} message`;return "Telegram task";}
 
-const PIPELINE=["Message received in Telegram","Validated and stored securely in Cloudflare","Transferred to the Muse queue","Lydia wakes up and picks up the task","Doing the task","Sending the result"];
+const PIPELINE=["Message received in Telegram","Validated and stored securely in Cloudflare","Transferred to the Muse queue","Muse wakes up and picks up the task","Doing the task","Sending the result"];
 const DIGITS=["0","1","2","3","4","5","6"];
 // Owner-approved 2026-12-28: with the native subtask draft carrying the live
 // activity, the notification is calm and minimal — no spinner, no cycling
@@ -322,7 +322,7 @@ async function queueText(env){
  return `🧾 <b>Task queue</b>\n${SEP}\n${parts.join("\n\n")}\n`;
 }
 function channelText(){return CHANNEL_USERNAME?`📣 <b>Destination channel</b>\n${SEP}\n@${esc(CHANNEL_USERNAME)}\n\nSend the post instruction here and I will publish it.\n`:`📣 <b>Destination channel</b>\n${SEP}\nNot set yet.\n\nSend the channel username or link and make the bot a channel admin with permission to post messages.\n`;}
-function homeText(){return `👋 <b>Hello! I am Lydia</b>\n${SEP}\nSend me your message and I will handle it right here; I will also show you the steps live. ✨\n\nUse the buttons below to see the bot status and task queue.`;}
+function homeText(){return `👋 <b>Hello! I am Muse</b>\n${SEP}\nSend me your message and I will handle it right here; I will also show you the steps live. ✨\n\nUse the buttons below to see the bot status and task queue.`;}
 async function remindersText(env){
  const rows=await env.DB.prepare("SELECT id,kind,text,due_at FROM reminders WHERE status='pending' ORDER BY due_at ASC LIMIT 10").all().catch(()=>({results:[]}));
  const list=rows.results||[];
@@ -504,7 +504,7 @@ async function showPage(env,page,stack=[],messageId=null,threadId=null){
  if(sent?.message_id)await env.DB.prepare("INSERT OR REPLACE INTO menu_state(message_id,page,signature,updated_at) VALUES(?,?,?,?)").bind(sent.message_id,page,sig(text,reply_markup),Date.now()).run().catch(()=>null);
  return sent;
 }
-function helpText(){return `👋 <b>Hello! I am Lydia</b>\n${SEP}\nI chat with you right here in the bot and handle your requests.\n\n✍️ Send text, photos, files, voice messages and videos; you will see the steps live right here.\n📣 For channel posts, first send the channel username or link and make the bot a channel admin.\n⏰ Reminders and scheduled posts: "remind me tomorrow at 9"\n✅ Checklists: "checklist create: title | first item, second item"\n🎙 Send a voice message and it is transcribed automatically; to summarize or translate any answer, reply to that answer and write "summarize" or "translate"; "post to channel", "save" and "copy" work the same way.\n🗂 Conversations also live in separate topics.\n\n<b>Quick commands</b>\n📊 /dashboard — bot dashboard\n📱 /app — dashboard and control mini app\n📊 /status — bot status\n🧾 /queue — task queue\n📣 /channel — channel status\n⏰ /reminders — reminders and scheduling\n🗂 /topics — private topics\n✅ /checklists — checklists\n🛑 /cancel — cancel the latest task\n💡 /help — help`;}
+function helpText(){return `👋 <b>Hello! I am Muse</b>\n${SEP}\nI chat with you right here in the bot and handle your requests.\n\n✍️ Send text, photos, files, voice messages and videos; you will see the steps live right here.\n📣 For channel posts, first send the channel username or link and make the bot a channel admin.\n⏰ Reminders and scheduled posts: "remind me tomorrow at 9"\n✅ Checklists: "checklist create: title | first item, second item"\n🎙 Send a voice message and it is transcribed automatically; to summarize or translate any answer, reply to that answer and write "summarize" or "translate"; "post to channel", "save" and "copy" work the same way.\n🗂 Conversations also live in separate topics.\n\n<b>Quick commands</b>\n📊 /dashboard — bot dashboard\n📱 /app — dashboard and control mini app\n📊 /status — bot status\n🧾 /queue — task queue\n📣 /channel — channel status\n⏰ /reminders — reminders and scheduling\n🗂 /topics — private topics\n✅ /checklists — checklists\n🛑 /cancel — cancel the latest task\n💡 /help — help`;}
 async function sendOwner(env,text,extra={}){let sent=await tg(env,"sendMessage",{chat_id:OWNER_CHAT_ID,text,parse_mode:"HTML",...extra});if(!sent?.message_id&&extra.message_thread_id){const {message_thread_id:_t,reply_parameters:_r,...rest}=extra;sent=await tg(env,"sendMessage",{chat_id:OWNER_CHAT_ID,text,parse_mode:"HTML",...rest});}if(sent?.message_id)await recordMessage(env,sent.message_id,"assistant",plain(text),extra.reply_parameters?.message_id||null,null,extra.message_thread_id||null);return sent;}
 // ---- Workers AI layer (owner-approved 2026-12-28, item 1 without image
 // generation) + dashboard widget (item 6). Free tier: 10,000 Neurons/day,
@@ -617,19 +617,19 @@ async function transcribeTask(env,id){
   if(!voice?.file_id)return fail("Message received and being transferred to Muse");
   if(!await aiEnabled(env))return fail("Message received and being transferred to Muse");
   const duration=Number(voice.duration||0),size=Number(voice.file_size||0);
-  if(duration>900||size>12*1024*1024)return fail("Voice message is long; the original voice message will be sent to Lydia");
-  if(!await aiBudget(env,"voice",180,Math.max(1,Math.ceil(duration/60))))return fail("Today's voice transcription quota is used up; the original voice message will be sent to Lydia");
+  if(duration>900||size>12*1024*1024)return fail("Voice message is long; the original voice message will be sent to Muse");
+  if(!await aiBudget(env,"voice",180,Math.max(1,Math.ceil(duration/60))))return fail("Today's voice transcription quota is used up; the original voice message will be sent to Muse");
   await env.DB.prepare("UPDATE updates SET stage_detail=?,updated_at=? WHERE update_id=?").bind("Transcribing voice message",Date.now(),id).run().catch(()=>null);
   if(await acquireStatusLock(env,id,2000)){try{await renderStatus(env,id);}finally{await releaseStatusLock(env,id);}}
   const file=await tg(env,"getFile",{file_id:voice.file_id});
-  if(!file?.file_path)return fail("Voice transcription failed; the original voice message will be sent to Lydia");
+  if(!file?.file_path)return fail("Voice transcription failed; the original voice message will be sent to Muse");
   const resp=await fetch("https://api.telegram.org/file/bot"+env.TELEGRAM_BOT_TOKEN+"/"+file.file_path);
-  if(!resp.ok)return fail("Voice transcription failed; the original voice message will be sent to Lydia");
+  if(!resp.ok)return fail("Voice transcription failed; the original voice message will be sent to Muse");
   const buf=await resp.arrayBuffer();
-  if(buf.byteLength>12*1024*1024)return fail("Voice message is long; the original voice message will be sent to Lydia");
+  if(buf.byteLength>12*1024*1024)return fail("Voice message is long; the original voice message will be sent to Muse");
   const out=await env.AI.run(AI_WHISPER_MODEL,{audio:base64Encode(buf),task:"transcribe"});
   const transcript=String(out?.text||"").trim();
-  if(!transcript)return fail("Voice transcription failed; the original voice message will be sent to Lydia");
+  if(!transcript)return fail("Voice transcription failed; the original voice message will be sent to Muse");
   await env.DB.prepare("UPDATE updates SET transcript=?,summary=?,stage_detail=?,updated_at=? WHERE update_id=?").bind(transcript.slice(0,8000),transcript.slice(0,120),row.kind==="steer"?"Voice note transcribed":"Voice transcribed; being transferred to Muse",Date.now(),id).run().catch(()=>null);
   if(msg.message_id)await env.DB.prepare("UPDATE bot_messages SET text=? WHERE message_id=? AND role='owner'").bind(transcript.slice(0,4096),msg.message_id).run().catch(()=>null);
   const thread=await effThread(env,row.thread_id||msg.message_thread_id||null);
@@ -1075,7 +1075,7 @@ button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--turq);outl
   <div class="inner">
     <div>
       <h1>Bot dashboard</h1>
-      <div class="sub">Lydia control room</div>
+      <div class="sub">Muse control room</div>
     </div>
     <span class="live"><i></i>Live</span>
   </div>
@@ -1164,7 +1164,7 @@ function render(s){
   var d=s.dashboard,u=d.usage||{},mu=u.muse||{},cu=u.cloudflare||{};
   var delay=firstRender?0:0;
   function rv(){return firstRender?' class="reveal" style="animation-delay:'+(delay+=70)+'ms"':"";}
-  var health=d.processing>0?"Lydia is working on a task":d.open>0?"A task is waiting in the queue":"Everything is calm and ready";
+  var health=d.processing>0?"Muse is working on a task":d.open>0?"A task is waiting in the queue":"Everything is calm and ready";
   var h='<section class="hero"'+(firstRender?' style="animation:rise .55s cubic-bezier(.22,1,.36,1) both"':"")+'>'
     +medal(d.open,d.done_today)
     +'<div class="facts"><div class="big">'+health+'</div>'
@@ -1336,7 +1336,7 @@ async function findSteerTarget(env,threadId){
 }
 async function ensureStatusNotification(env,id){
  // Owner rule 2026-12-28: one notification per active session, sent only
- // when a task wakes Lydia. A task queued behind an active task in the
+ // when a task wakes Muse. A task queued behind an active task in the
  // same session gets no notification at enqueue; it is created here when
  // the processor picks the task up (stage report / title report).
  await ensureSchema(env);
@@ -1397,7 +1397,7 @@ async function enqueue(env,update,kind,opts={}){
    await env.DB.prepare("UPDATE updates SET stage_detail=?,updated_at=? WHERE update_id=?").bind(detail,Date.now(),update.update_id).run();
    // One notification per active session: a task queued behind another
    // task in the same session stays silent (seen reaction only) until
-   // the processor picks it up and Lydia wakes for it.
+   // the processor picks it up and Muse wakes for it.
    if(ahead===0){ // queued task stays silent until pickup, both modes (owner rule)
      let sent=await sendOwner(env,compactStatusText(instantTitle,3,detail),{reply_parameters:m.message_id?{message_id:m.message_id}:undefined,reply_markup:buttons(update.update_id,false),...(threadId?{message_thread_id:threadId}:{})});
      if(!sent?.message_id)sent=await sendOwner(env,compactStatusText(instantTitle,3,detail),{reply_markup:buttons(update.update_id,false),...(threadId?{message_thread_id:threadId}:{})});
