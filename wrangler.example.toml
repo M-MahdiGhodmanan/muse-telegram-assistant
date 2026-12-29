@@ -7,7 +7,7 @@ compatibility_date = "2026-01-01"
 crons = ["* * * * *"]
 [[queues.producers]]
 queue = "telegram-assistant-inbox"
-binding = "QUEUE"
+binding = "INBOX_QUEUE"
 [[queues.consumers]]
 queue = "telegram-assistant-inbox"
 max_batch_size = 10
@@ -18,4 +18,12 @@ database_name = "telegram-assistant-state"
 database_id = "YOUR_D1_DATABASE_ID"
 [ai]
 binding = "AI"
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "9101"
+[ratelimits.simple]
+limit = 120
+period = 60
+[observability]
+enabled = true
 # Secret (never in this file): TELEGRAM_BOT_TOKEN via `wrangler secret put`

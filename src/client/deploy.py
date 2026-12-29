@@ -1,6 +1,18 @@
 import base64, gzip, json, os, subprocess, sys
 base=os.environ.get('BOT_HOME',os.path.dirname(os.path.abspath(__file__)))
 cfg=json.load(open(os.path.join(base,'config.json')))
+def _placeholder_problems(cfg):
+    probs=[]
+    for k in ('account_id','subdomain','queue_id','d1_id','webhook_path','webhook_secret','pull_secret','bot_username'):
+        v=str(cfg.get(k) or '')
+        if not v or 'CHANGE_ME' in v or v.startswith('YOUR_') or v in ('your-subdomain','YourBotUsername'):
+            probs.append(k)
+    if not cfg.get('owner_user_id'): probs.append('owner_user_id')
+    if not cfg.get('owner_chat_id'): probs.append('owner_chat_id')
+    return probs
+_probs=_placeholder_problems(cfg)
+if _probs:
+    sys.exit('Refusing to deploy: placeholder config values for: '+', '.join(_probs)+'. Fill config.json with real values first.')
 worker=open(os.path.join(base,'worker.js')).read()
 schema="""
 CREATE TABLE IF NOT EXISTS updates (
@@ -90,7 +102,7 @@ metadata={
   {'type':'ai','name':'AI'},
   {'type':'ratelimit','name':'RATE_LIMITER','namespace_id':'9101','simple':{'limit':120,'period':60}}
  ],
- 'observability':{'enabled':False},
+ 'observability':{'enabled':True},
  'triggers':{'crons':['* * * * *']}
 }
 # Worker source is gzip+base64 embedded: the raw source outgrew the
@@ -102,7 +114,7 @@ async () => {{
  const schema={json.dumps(schema)};
  out.schema=(await cloudflare.request({{method:"POST",path:`/accounts/${{accountId}}/d1/database/{cfg['d1_id']}/query`,body:{{sql:schema}}}})).result;
  out.migrations=[];
- for(const sql of ["ALTER TABLE updates ADD COLUMN current_stage INTEGER NOT NULL DEFAULT 3","ALTER TABLE updates ADD COLUMN stage_detail TEXT","ALTER TABLE updates ADD COLUMN details_expanded INTEGER NOT NULL DEFAULT 0","ALTER TABLE updates ADD COLUMN spinner_frame INTEGER NOT NULL DEFAULT 0","ALTER TABLE updates ADD COLUMN status_lock_until INTEGER NOT NULL DEFAULT 0","ALTER TABLE updates ADD COLUMN status_failures INTEGER NOT NULL DEFAULT 0","ALTER TABLE updates ADD COLUMN draft_id INTEGER","ALTER TABLE updates ADD COLUMN draft_state TEXT","ALTER TABLE updates ADD COLUMN draft_updated_at INTEGER","ALTER TABLE updates ADD COLUMN draft_hash TEXT","ALTER TABLE updates ADD COLUMN draft_text TEXT","ALTER TABLE updates ADD COLUMN status_sig TEXT","ALTER TABLE updates ADD COLUMN status_edits INTEGER NOT NULL DEFAULT 0","ALTER TABLE updates ADD COLUMN thread_id INTEGER","ALTER TABLE bot_messages ADD COLUMN thread_id INTEGER","ALTER TABLE reminders ADD COLUMN last_error TEXT","ALTER TABLE updates ADD COLUMN task_title TEXT","ALTER TABLE updates ADD COLUMN transcript TEXT","ALTER TABLE updates ADD COLUMN task_summary TEXT","ALTER TABLE updates ADD COLUMN attached_to INTEGER","ALTER TABLE updates ADD COLUMN steer_seen INTEGER NOT NULL DEFAULT 0"]){{
+ for(const sql of ["ALTER TABLE updates ADD COLUMN current_stage INTEGER NOT NULL DEFAULT 3","ALTER TABLE updates ADD COLUMN stage_detail TEXT","ALTER TABLE updates ADD COLUMN details_expanded INTEGER NOT NULL DEFAULT 0","ALTER TABLE updates ADD COLUMN spinner_frame INTEGER NOT NULL DEFAULT 0","ALTER TABLE updates ADD COLUMN status_lock_until INTEGER NOT NULL DEFAULT 0","ALTER TABLE updates ADD COLUMN status_failures INTEGER NOT NULL DEFAULT 0","ALTER TABLE updates ADD COLUMN draft_id INTEGER","ALTER TABLE updates ADD COLUMN draft_state TEXT","ALTER TABLE updates ADD COLUMN draft_updated_at INTEGER","ALTER TABLE updates ADD COLUMN draft_hash TEXT","ALTER TABLE updates ADD COLUMN draft_text TEXT","ALTER TABLE updates ADD COLUMN status_sig TEXT","ALTER TABLE updates ADD COLUMN status_edits INTEGER NOT NULL DEFAULT 0","ALTER TABLE updates ADD COLUMN thread_id INTEGER","ALTER TABLE bot_messages ADD COLUMN thread_id INTEGER","ALTER TABLE reminders ADD COLUMN last_error TEXT","ALTER TABLE updates ADD COLUMN task_title TEXT","ALTER TABLE updates ADD COLUMN transcript TEXT","ALTER TABLE updates ADD COLUMN task_summary TEXT","ALTER TABLE updates ADD COLUMN attached_to INTEGER","ALTER TABLE updates ADD COLUMN steer_seen INTEGER NOT NULL DEFAULT 0","ALTER TABLE updates ADD COLUMN final_text TEXT","ALTER TABLE updates ADD COLUMN final_message_id INTEGER","ALTER TABLE updates ADD COLUMN final_via TEXT","ALTER TABLE updates ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0","ALTER TABLE updates ADD COLUMN draft_chain_until INTEGER NOT NULL DEFAULT 0","ALTER TABLE reminders ADD COLUMN claimed_at INTEGER"]){{
    try{{out.migrations.push((await cloudflare.request({{method:"POST",path:`/accounts/${{accountId}}/d1/database/{cfg['d1_id']}/query`,body:{{sql}}}})).result);}}catch(e){{out.migrations.push({{already_applied:true}});}}
  }}
  const metadata={json.dumps(metadata)};
