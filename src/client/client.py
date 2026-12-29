@@ -3,8 +3,10 @@ import json, os, subprocess, sys
 BASE=os.environ.get('BOT_HOME',os.path.dirname(os.path.abspath(__file__)))
 CFG=json.load(open(os.path.join(BASE,'config.json')))
 def call(path,method='GET',body=None,headers=None,timeout=15):
-    lines=[f'url = "{CFG["worker_url"]}{path}"',f'request = "{method}"','silent','show-error',f'max-time = {timeout}','header = "content-type: application/json"','write-out = "\\n%{http_code}"']
-    for k,v in (headers or {}).items(): lines.append(f'header = "{k}: {v}"')
+    # Every curl-config value is JSON-escaped: quotes/newlines in config
+    # values (e.g. the pull secret) can never break out of their line.
+    lines=['url = '+json.dumps(CFG["worker_url"]+path),'request = '+json.dumps(method),'silent','show-error',f'max-time = {int(timeout)}','header = '+json.dumps('content-type: application/json'),'write-out = '+json.dumps('\n%{http_code}')]
+    for k,v in (headers or {}).items(): lines.append('header = '+json.dumps(f'{k}: {v}'))
     if body is not None: lines.append('data = '+json.dumps(json.dumps(body)))
     r=subprocess.run(['curl','--config','-'],input='\n'.join(lines),text=True,capture_output=True,timeout=timeout+10)
     if r.returncode: raise RuntimeError(r.stderr.strip() or 'curl failed')
@@ -54,7 +56,13 @@ if __name__=='__main__':
     elif cmd=='dashboard': print(json.dumps(muse('/muse/dashboard')[1],ensure_ascii=False))
     elif cmd=='ai-test': print(json.dumps(muse('/muse/ai-test',body={'kind':sys.argv[2] if len(sys.argv)>2 else 'title','text':' '.join(sys.argv[3:])},timeout=60)[1],ensure_ascii=False))
     elif cmd=='sessions': print(json.dumps(muse('/muse/sessions')[1],ensure_ascii=False))
-    elif cmd=='steer': print(json.dumps(muse('/muse/steer',body={'update_id':int(sys.argv[2])})[1],ensure_ascii=False))
+    elif cmd=='steer':
+        # Two-step ack: print the notes first, then ack exactly the ids
+        # received, so a lost response never marks a note seen unseen.
+        result=muse('/muse/steer',body={'update_id':int(sys.argv[2])})[1]
+        print(json.dumps(result,ensure_ascii=False),flush=True)
+        ids=[s['update_id'] for s in result.get('steers',[])]
+        if ids: muse('/muse/steer',body={'update_id':int(sys.argv[2]),'ack_ids':ids})
     elif cmd=='steer-repair': print(json.dumps(muse('/muse/steer-repair')[1],ensure_ascii=False))
     elif cmd=='control': print(json.dumps(muse('/muse/control',body={'update_id':int(sys.argv[2])})[1],ensure_ascii=False))
     else: print('usage: stats|pull|ack <id> <lease>|stage <id> <1-7> [detail]|summary <id> <short clean English title, no trailing ellipsis>|subtask <id> <short subtask text, no trailing ellipsis>|draft <id> (text on stdin)|draft-flag on|off|finalize <id> [--html|--rich] [--no-quick] (text on stdin)|delete-status <id>|context <id>|control <id>|reminder-create <due_iso> <reminder|channel_post> <text>|reminder-list|reminder-cancel <id>|reminder-edit <id> <due_iso|-> [text]|reminders-run|checklist-create <title> <items,comma>|checklist-list|topics [ensure|list]|dashboard|ai-flag on|off|ai-test title|summary|translate [text]|parallel-flag on|off|miniapp-flag on|off|miniapp-menu|steer-flag on|off|sessions|steer <id>|steer-repair')

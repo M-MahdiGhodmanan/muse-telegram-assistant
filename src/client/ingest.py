@@ -13,10 +13,12 @@ if '--wait' in sys.argv:
 try:
     status,data=client.muse('/muse/pull',body={'wait_ms':wait_s*1000},timeout=wait_s+15)
 except Exception as e:
-    print(json.dumps({'ok':False,'error':type(e).__name__}));sys.exit(0)
+    print(json.dumps({'ok':False,'error':type(e).__name__}));sys.exit(1)
 item=data.get('item') if isinstance(data,dict) else None
 if not item:
     print(json.dumps({'ok':True,'item':None,'counts':data.get('counts',{})}));sys.exit(0)
+if not isinstance(item.get('update_id'),int) or isinstance(item.get('update_id'),bool) or item['update_id']==0:
+    print(json.dumps({'ok':False,'error':'invalid_update_id'}));sys.exit(1)
 uid=str(item['update_id'])
 kind=item.get('kind') or 'task'
 target_dir=os.path.join(QUEUE,'events' if kind=='event' else 'pending')
@@ -28,10 +30,11 @@ if not existing:
     fd,tmp=tempfile.mkstemp(dir=target_dir,prefix='.'+uid+'-',suffix='.tmp')
     with os.fdopen(fd,'w') as f: json.dump(record,f,ensure_ascii=False);f.flush();os.fsync(f.fileno())
     os.chmod(tmp,0o600);os.replace(tmp,os.path.join(target_dir,uid+'.json'))
+ack_ok=True
 try:
     client.muse('/muse/ack',body={'update_id':item['update_id'],'lease_token':item['lease_token']})
 except Exception:
-    pass
+    ack_ok=False
 if kind=='task' and item.get('status_message_id'):
     try:
         def session_of(path):
@@ -42,7 +45,7 @@ if kind=='task' and item.get('status_message_id'):
                 return 0
         my_session=int(item.get('session') or 0)
         processing=[f for f in os.listdir(os.path.join(QUEUE,'processing')) if f.endswith('.json')]
-        pending=sorted([f for f in os.listdir(os.path.join(QUEUE,'pending')) if f.endswith('.json')],key=lambda f:int(f[:-5]))
+        pending=sorted([f for f in os.listdir(os.path.join(QUEUE,'pending')) if f.endswith('.json') and f[:-5].isdigit()],key=lambda f:int(f[:-5]))
         same_processing=[f for f in processing if session_of(os.path.join(QUEUE,'processing',f))==my_session]
         ahead=sum(1 for f in pending if int(f[:-5])<item['update_id'] and session_of(os.path.join(QUEUE,'pending',f))==my_session)
         # Stage detail shown in the owner's status notification.
@@ -50,4 +53,4 @@ if kind=='task' and item.get('status_message_id'):
         client.muse('/muse/stage',body={'update_id':item['update_id'],'current':4,'detail':detail})
     except Exception:
         pass
-print(json.dumps({'ok':True,'item':{'update_id':item['update_id'],'kind':kind},'counts':data.get('counts',{})}))
+print(json.dumps({'ok':True,'ack_ok':ack_ok,'item':{'update_id':item['update_id'],'kind':kind},'counts':data.get('counts',{})}))
