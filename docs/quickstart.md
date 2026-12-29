@@ -27,12 +27,21 @@ you have their IDs ready for the config file.
 Copy the example config and lock down its permissions:
 
 ```bash
-cp config.example.json src/worker/config.json
-chmod 600 src/worker/config.json
+export BOT_HOME="$HOME/telegram-assistant"   # any private dir outside the repo
+mkdir -p "$BOT_HOME"
+cp config.example.json "$BOT_HOME/config.json"
+cp src/client/client.py src/client/ingest.py src/client/deploy.py src/client/usage_snapshot.py "$BOT_HOME/"
+cp src/worker/build_worker.py "$BOT_HOME/"
+chmod 600 "$BOT_HOME/config.json"
 ```
 
+- All scripts expect this flat layout: `config.json`, `client.py`,
+  `ingest.py`, `deploy.py`, `build_worker.py` and the generated
+  `worker.js` together in `$BOT_HOME`.
+
 - The file is git-ignored, so it stays on your machine only.
-- Fill in every `CHANGE_ME` / `YOUR_` value.
+- Fill in every `CHANGE_ME` / `YOUR_` value. Build and deploy refuse
+  placeholder values with a clear error.
 - Owner IDs must be your real numeric Telegram IDs — `0` denies everyone.
 - Generate a long random webhook path, webhook secret, and pull secret.
 
@@ -41,8 +50,8 @@ chmod 600 src/worker/config.json
 ## 4. Build the Worker
 
 ```bash
-python3 src/worker/build_worker.py
-node --check src/worker/worker.js
+python3 "$BOT_HOME/build_worker.py"
+node --check "$BOT_HOME/worker.js"
 ```
 
 **Expected result:** the build prints a JSON summary with your Worker URL,
@@ -53,7 +62,7 @@ and the syntax check passes silently.
 Deploy with the deploy script:
 
 ```bash
-python3 src/client/deploy.py
+python3 "$BOT_HOME/deploy.py"
 ```
 
 - The reference path uses the Muse Cloudflare connector.
@@ -79,7 +88,7 @@ bot token stored as a secret, not in code.
 Run the ingest long-poll under your Muse hook or scheduler:
 
 ```bash
-python3 src/client/ingest.py --wait 55
+python3 "$BOT_HOME/ingest.py" --wait 55
 ```
 
 - Use `templates/processor-template.md` as the task instructions.

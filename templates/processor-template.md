@@ -40,7 +40,7 @@ and inside one session two tasks never run simultaneously.
   the `control/<update_id>.json` file and `client.py control <update_id>`.
   If cancelled, stop at the first safe point and send the cancellation result
   with finalize --no-quick.
-- Then fetch steering notes: `client.py steer <update_id>`.
+- Then fetch steering notes: `client.py steer <update_id>` (prints the notes, then acks exactly the ids received; a lost response never marks a note seen).
   Apply every received note to the remaining work and announce in the subtask
   draft that a note arrived. If a note can no longer be applied, say so
   clearly in the final answer.

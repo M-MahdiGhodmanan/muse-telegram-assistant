@@ -29,9 +29,17 @@
 پیکربندی نمونه را کپی و دسترسی‌اش را محدود کنید:
 
 ```bash
-cp config.example.json src/worker/config.json
-chmod 600 src/worker/config.json
+export BOT_HOME="$HOME/telegram-assistant"   # هر پوشه خصوصی بیرون از ریپو
+mkdir -p "$BOT_HOME"
+cp config.example.json "$BOT_HOME/config.json"
+cp src/client/client.py src/client/ingest.py src/client/deploy.py src/client/usage_snapshot.py "$BOT_HOME/"
+cp src/worker/build_worker.py "$BOT_HOME/"
+chmod 600 "$BOT_HOME/config.json"
 ```
+
+- همه اسکریپت‌ها این چیدمان تخت را می‌خواهند: `config.json` و
+  `client.py` و `ingest.py` و `deploy.py` و `build_worker.py` و
+  `worker.js` تولیدشده، همه با هم داخل `$BOT_HOME`.
 
 - این فایل در گیت نادیده گرفته می‌شود و فقط روی دستگاه خودتان می‌ماند.
 - همه مقادیر `CHANGE_ME` و `YOUR_` را پر کنید.
@@ -43,8 +51,8 @@ chmod 600 src/worker/config.json
 ## ۴. بیلد ورکر
 
 ```bash
-python3 src/worker/build_worker.py
-node --check src/worker/worker.js
+python3 "$BOT_HOME/build_worker.py"
+node --check "$BOT_HOME/worker.js"
 ```
 
 **نتیجه مورد انتظار:** بیلد یک خلاصه JSON با URL ورکر شما چاپ می‌کند و
@@ -55,7 +63,7 @@ node --check src/worker/worker.js
 با اسکریپت دیپلوی منتشر کنید:
 
 ```bash
-python3 src/client/deploy.py
+python3 "$BOT_HOME/deploy.py"
 ```
 
 - مسیر مرجع از اتصال Cloudflare در Muse استفاده می‌کند.
@@ -81,7 +89,7 @@ python3 src/client/deploy.py
 پرسش طولانی ingest را زیر hook یا زمان‌بند Muse خودتان اجرا کنید:
 
 ```bash
-python3 src/client/ingest.py --wait 55
+python3 "$BOT_HOME/ingest.py" --wait 55
 ```
 
 - فایل `templates/processor-template.md` را دستور تسک قرار دهید.

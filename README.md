@@ -53,7 +53,7 @@ Your agent guides you step by step:
 
 #### Step 4 — Hand over tokens and IDs securely
 
-**You** give your agent the bot token and your numeric Telegram user ID through a secure channel (never paste tokens in public issues or commits). Your agent generates the webhook and pull secrets and fills in the git-ignored `config.json` from `config.example.json`.
+**You** give your agent the bot token and your numeric Telegram user ID through a secure channel (never paste tokens in public issues or commits). Your agent generates the webhook and pull secrets and fills in the git-ignored `config.json` from `config.example.json`, in a flat private `$BOT_HOME` directory where `config.json`, `client.py`, `ingest.py`, `deploy.py`, `build_worker.py` and the generated `worker.js` live together (see the quickstart).
 
 #### Step 5 — Build and deploy
 
