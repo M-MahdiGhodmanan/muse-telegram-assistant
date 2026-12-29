@@ -227,6 +227,9 @@ async function finalizeStatus(env,id,text,parseMode="HTML",opts={}){
  // A failed delivery leaves the task open with final_text stored, so the
  // processor can retry finalize (even with empty text) and nothing is lost.
  await ensureSchema(env).catch(()=>null);
+ const pre=await env.DB.prepare("SELECT status,final_via,final_message_id,status_edits FROM updates WHERE update_id=?").bind(id).first().catch(()=>null);
+ if(!pre)return {ok:false,error:"task_missing"};
+ if(pre.status==="done")return {ok:true,finalized:true,duplicate:true,via:pre.final_via||null,message_id:pre.final_message_id||null,status_message_id:null,status_deleted:false,status_edits:Number(pre.status_edits)||0,converted_steers:[]};
  if(!await acquireStatusLock(env,id,5000))return {ok:false,error:"status_busy"};
  try{
    const row=await env.DB.prepare("SELECT status,status_message_id,current_stage,status_edits,thread_id,final_text,final_message_id,final_via FROM updates WHERE update_id=?").bind(id).first().catch(()=>null);
@@ -1780,6 +1783,16 @@ async function handleMuse(request,env,path){
    if((body.action||"create")==="list"){
      const rows=await env.DB.prepare("SELECT id,title,items,message_id,thread_id,updated_at FROM checklists ORDER BY updated_at DESC LIMIT 50").all();
      return json({ok:true,checklists:(rows.results||[]).map(r=>({...r,items:JSON.parse(r.items||"[]")}))});
+   }
+   if(body.action==="delete"||body.action==="toggle"){
+     const cid=Number(body.id);const row=await env.DB.prepare("SELECT * FROM checklists WHERE id=?").bind(cid).first();
+     if(!row)return json({ok:false,error:"checklist_not_found"});
+     if(body.action==="delete"){await env.DB.prepare("DELETE FROM checklists WHERE id=?").bind(cid).run();if(row.message_id)await tg(env,"deleteMessage",{chat_id:OWNER_CHAT_ID,message_id:row.message_id});return json({ok:true,deleted:cid});}
+     let items=[];try{items=JSON.parse(row.items);}catch{}
+     const idx=Number(body.index);if(!items[idx])return json({ok:false,error:"item_not_found"});
+     items[idx].done=!items[idx].done;
+     await env.DB.prepare("UPDATE checklists SET items=?,updated_at=? WHERE id=?").bind(JSON.stringify(items),Date.now(),cid).run();
+     return json({ok:true,id:cid,items});
    }
    return json(await createChecklist(env,body.title,body.items,await effThread(env,body.thread_id||null)));
  }
