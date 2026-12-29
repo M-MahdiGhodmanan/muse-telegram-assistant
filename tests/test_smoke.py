@@ -14,3 +14,18 @@ def test_no_token_patterns():
         for f in files:
             t=open(os.path.join(base,f),encoding="utf-8",errors="ignore").read()
             assert not re.search(r"bot\d{6,}:[A-Za-z0-9_-]{20,}",t), f
+
+def test_queue_binding_name():
+    js=read("src/worker/worker.js")
+    assert "env.INBOX_QUEUE" in js and "env.QUEUE" not in js
+    assert 'binding = "INBOX_QUEUE"' in read("wrangler.example.toml")
+def test_finalize_idempotent_and_placeholder_refusal():
+    js=read("src/worker/worker.js")
+    assert "duplicate:true" in js and "final_text" in js
+    assert "Refusing to build" in read("src/worker/build_worker.py")
+    assert "Refusing to deploy" in read("src/client/deploy.py")
+def test_flag_defaults_match_docs():
+    src=read("src/worker/build_worker.py")
+    assert 'settingFlagDefaultOn(env,"steer_enabled")' in src
+    assert 'settingFlagDefaultOn(env,"miniapp_enabled")' in src
+    assert 'settingFlag(env,"parallel_enabled")' in src

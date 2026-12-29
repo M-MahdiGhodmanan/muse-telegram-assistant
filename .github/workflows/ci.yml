@@ -14,9 +14,13 @@ jobs:
       - name: Rebuild worker and check drift
         run: |
           cp src/worker/build_worker.py /tmp/build_worker.py
-          BOT_HOME=/tmp python3 /tmp/build_worker.py
+          ALLOW_PLACEHOLDER_BUILD=1 BOT_HOME=/tmp python3 /tmp/build_worker.py
           diff /tmp/worker.js src/worker/worker.js
           node --check src/worker/worker.js
+      - name: Smoke tests
+        run: |
+          python3 -m pip install pytest
+          python3 -m pytest tests/ -q
       - name: Secret scan (patterns)
         run: |
           ! grep -RInE "ghp_[A-Za-z0-9]{20,}|github_pat_|-----BEGIN|bot[0-9]{6,}:[A-Za-z0-9_-]{20,}" --exclude-dir=.git --exclude=ci.yml .
