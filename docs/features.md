@@ -1,7 +1,7 @@
 # Features
 | Feature | Default | Supported | Notes |
 |---|---|---|---|
-| Owner-only chat + status notification + draft (can_stop=false) | on | yes | single notification per session; steering note = 👀 only |
+| Owner-only chat + status notification + draft (can_stop=false) | on | yes | single notification per session; steering note = 👀 only; draft subtask reported fresh before major steps and after long operations, always task-specific, with a per-task report counter |
 | Instant Workers AI task title | on | yes | before first notification; no request-summary section |
 | Voice transcription (Whisper), summary, translate | on | yes | reply commands "summarize" / "translate"; NO image generation |
 | Reply commands "post to channel" / "save" / "copy" | on | yes | no glass buttons under replies |

@@ -30,7 +30,15 @@ if __name__=='__main__':
     elif cmd=='stats': print(json.dumps(muse('/muse/stats','GET')[1],ensure_ascii=False))
     elif cmd=='pull': print(json.dumps(muse('/muse/pull')[1],ensure_ascii=False))
     elif cmd=='ack': print(json.dumps(muse('/muse/ack',body={'update_id':int(sys.argv[2]),'lease_token':sys.argv[3]})[1],ensure_ascii=False))
-    elif cmd=='stage': print(json.dumps(muse('/muse/stage',body={'update_id':int(sys.argv[2]),'current':int(sys.argv[3]),'detail':' '.join(sys.argv[4:])})[1],ensure_ascii=False))
+    elif cmd=='stage':
+        # stage <update_id> <current> <detail...> [--subtask <text...>]
+        args=sys.argv[4:]
+        subtask=None
+        if '--subtask' in args:
+            i=args.index('--subtask'); subtask=' '.join(args[i+1:]); args=args[:i]
+        body={'update_id':int(sys.argv[2]),'current':int(sys.argv[3]),'detail':' '.join(args)}
+        if subtask: body['subtask']=subtask
+        print(json.dumps(muse('/muse/stage',body=body)[1],ensure_ascii=False))
     elif cmd=='finalize':
         flags=sys.argv[3:]
         print(json.dumps(muse('/muse/finalize',body={'update_id':int(sys.argv[2]),'text':sys.stdin.read(),'parse_mode':'RICH' if '--rich' in flags else ('HTML' if '--html' in flags else None),'quick':'--no-quick' not in flags})[1],ensure_ascii=False))

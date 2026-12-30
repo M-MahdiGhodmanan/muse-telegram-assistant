@@ -244,7 +244,7 @@ Table creation and column migration are idempotent: `CREATE TABLE IF NOT EXISTS`
 - For a text or captioned task, a short, clean English title is made inside the webhook itself, before the first notification is sent, with Workers AI (model `@cf/meta/llama-3.1-8b-instruct-fp8-fast`, a few-shot prompt for a noun phrase of at most six words, without quoting the owner's text). Put a four-second time race on it so message acknowledgement is not held up; if the title arrives late, a `title` queue job sets it later, only when `task_title` is empty. The processor's title at pickup time may overwrite it.
 - No "request summary" section is built into the notification; only the clean title. The owner's raw text never appears in the notification.
 - A notification is sent only for a task that wakes Muse, i.e. the task at the front of the queue when there is no active task. A task queued behind an active task only gets a 👀 reaction and stays silent; its notification is created when the processor picks it up and reports a stage or title (the `ensureStatusNotification` function in the stage and title endpoints). If sending the notification is rejected for any reason, retry without the reply so the notification is not lost.
-- At the same time as the notification, an empty "Thinking…" draft starts and the update is put in the Queue.
+- At the same time as the notification, no draft is sent yet (an empty draft would occupy the send button; the draft appears with the first real subtask) and the update is put in the Queue.
 
 **Voice and Workers AI (no image generation):**
 
@@ -330,14 +330,14 @@ The Worker records stage 3 and ingest records stage 4; the processor reports sta
 This process is the heart of the bot and is implemented in exactly this order:
 
 1. **Receipt and instant acknowledgement in the webhook:** the owner's message is validated and recorded deduplicated, a 👀 reaction lands on their message, and the message path is decided per section 6.3. The webhook response returns quickly.
-2. **Title and single notification:** if the task is at the front of the queue and there is no active task, the clean title is made inside the webhook and the task's only notification is sent with that title from the very first stage, and an empty "Thinking…" draft starts. If the task is queued behind an active task, no notification comes and it only gets a 👀 reaction.
+2. **Title and single notification:** if the task is at the front of the queue and there is no active task, the clean title is made inside the webhook and the task's only notification is sent with that title from the very first stage, and no draft is sent until the first real subtask (an empty draft would occupy the send button). If the task is queued behind an active task, no notification comes and it only gets a 👀 reaction.
 3. **Transfer to the local queue:** the update reaches `ready` in the Queue; ingest pulls it with a long poll and a lease, writes the local record atomically with 600 permissions into `pending`, sends the ack only after it is durable (a task becomes `queued_local`, an event becomes `done` directly), and reports stage 4 with the real queue detail. If the ack is lost, the lease expires and the update is pulled again, and deduplicated recording prevents double execution.
 4. **Waking the processor:** the Hook wakes Muse only when a local task is waiting and no active task is running. The instruction to process one task is kept in one shared template file, so the Hook and the fifteen-minute backup behave exactly the same.
 5. **Taking the lock and atomic pickup:** the processor takes the processing lock by creating a lock directory; a fresh lock means another task is running, parallel processing does not start, and it ends without a report; a lock older than twenty minutes is stale and is broken. The oldest `pending` file is moved to `processing` with an atomic rename, so two processors do not pick up one task.
 6. **Cancel check before starting:** before any work and before announcing stage 5, check the local control file and `client.py control <update_id>`. A task whose cancel is recorded does not announce stage 5 and is closed with a cancellation delivery.
 7. **Getting context:** `client.py context <update_id>` returns the full reply chain from oldest to current, the 20 most recent conversation messages, and the notes attached to the task. For voice, the transcribed text is in the context. The reply chain is the main context for short, referential messages.
 8. **Title and stage 5:** if the Worker's instant title exists, it stays; the processor may report its own clean title with `client.py summary <update_id> <title>` to overwrite it. Then stage 5 is reported with real detail; if the task had no notification yet, this report creates its single notification. Immediately after, the draft subtask is reported.
-9. **Doing the work with checks at each step:** before every important step and after every long job, check first for cancel and then for mid-task notes (section 7.3). The draft subtask changes with every change of work, without a trailing ellipsis. Stage detail is real and no fake percentage is made.
+9. **Doing the work with checks at each step:** before every important step and after every long job, check first for cancel and then for mid-task notes (section 7.3). The draft subtask is reported fresh before every major step and immediately after every long operation, at the same rhythm as the cancel/notes checks, without a trailing ellipsis. It is always task-specific: generic standalone text such as "Preparing the answer" or "Working on it" is forbidden. Stage detail is real and no fake percentage is made.
 10. **Final check and delivery:** before delivery, a final cancel and notes check is mandatory. Stage 6 is recorded and the final reply is delivered as a separate message with the notification deleted (section 8.3); later parts and media come separately after it. On error or cancel, the same path is used with `--no-quick` and clear text about what happened, what did not, and what the next step is.
 11. **Closing and continuing the queue:** the `processing` file moves to `done`, the update offset is at least `update_id+1`, state is saved atomically, and the lock is released; then ingest and the next queued task are checked immediately, without waiting for the next scheduled check.
 
@@ -428,15 +428,15 @@ Notification rules:
 
 The native `sendMessageDraft` layer works beside the notification and shows only the live subtask the processor is doing right now; it is never a copy of the notification's stage text. The notification says where we are on the path; the draft says exactly what is being done now.
 
-- On receipt and stages 1 to 4, and whenever the processor has not reported a subtask, the draft is empty so Telegram shows its own native "Thinking…".
+- On receipt and stages 1 to 4, and whenever the processor has not reported a subtask, no draft is sent at all. An empty `sendMessageDraft` (Telegram's native "Thinking…") occupies the send button, so the owner cannot send new messages mid-task; the draft appears only with real subtask text.
 - At stage 5, with every subtask change, the processor reports one short English line:
 
 ```bash
 python3 ~/workspace/goals/<goal-slug>/hidden_files/cloudflare/client.py subtask <update_id> Checking the price
 ```
 
-- Subtask text format: short, real, and specific; like "Checking the price", "Creating the image", "Waiting for sign-in approval". **Never put "..." or "…" at the end of the subtask text**, because Telegram's draft itself shows rotating ellipses. The Worker also strips a trailing ellipsis when storing and displaying, so the text is always clean even if the processor sent one.
-- The alternative command `client.py draft <update_id>` with the text on stdin also works; empty text means returning to "Thinking…". The stage endpoint also accepts an optional `subtask` field.
+- Subtask text format: short, real, and specific; like "Checking the price", "Creating the image", "Waiting for sign-in approval". Never a generic standalone line such as "Preparing the answer"; the draft must name this task's current step. Report a fresh subtask before every major step and immediately after every long operation. **Never put "..." or "…" at the end of the subtask text**, because Telegram's draft itself shows rotating ellipses. The Worker also strips a trailing ellipsis when storing and displaying, so the text is always clean even if the processor sent one.
+- The alternative command `client.py draft <update_id>` with the text on stdin also works; empty text clears the subtask and sends no draft. The stage endpoint also accepts an optional `subtask` field, and the client carries it in one call: `client.py stage <update_id> 5 <detail> --subtask <short text>`.
 - The subtask is stored in `updates.draft_text`, even if the task is not at the front of the queue yet or the draft flag is off, so it is shown as soon as possible.
 - `draft_id` is the `update_id`, `can_stop: false` and `keep_on_stop: false`, plain text capped at 4096 characters, so the send button stays usable mid-task and never turns into a stop button. The `stopped_message_generation` update remains in the webhook's `allowed_updates` and is mapped to the same task-cancel control if received.
 - Only the front-of-queue task sends a draft, because Telegram shows only one draft per chat and a second task's draft replaces the first.
@@ -488,8 +488,8 @@ Start with a harmless owner message and watch the full path from acknowledgement
 
 Acceptance checklist:
 
-- [ ] Draft spike without topics: an empty draft and an update with the same `draft_id` both succeed, without touching BotFather and without enabling topics.
-- [ ] Short task: 👀 reaction, instant notification with a clean title from the very first stage and no extra edit for the title, "Thinking…", final reply as a separate message with the notification deleted and no glass button under the reply.
+- [ ] Draft spike without topics: a subtask draft and an update with the same `draft_id` both succeed, without touching BotFather and without enabling topics; no empty draft is ever sent.
+- [ ] Short task: 👀 reaction, instant notification with a clean title from the very first stage and no extra edit for the title, no draft before the first subtask, final reply as a separate message with the notification deleted and no glass button under the reply.
 - [ ] Long task with several subtasks in a row: the draft text changes with every subtask, without a trailing ellipsis and without repeating the notification text.
 - [ ] Proof the notification is calm: the task stays in one stage for at least 10 seconds and `status_edits` does not move; a repeated report of the same stage and detail gets a no-change response; the counter exactly equals the real changes of stage, detail, and expanding and collapsing details.
 - [ ] Queue and silence of a queued task: "new task:" while the first task runs only gets a 👀 reaction and creates no notification; after the first task is delivered and it is picked up, it gets its own single notification and its subtask is shown; the queue page shows both.
@@ -510,14 +510,14 @@ Acceptance checklist:
 - [ ] Flags: toggling the draft, AI, and mid-task notes without a deploy works and is visible in `stats`; at the end everything is on and widgets stay off.
 - [ ] Health after deploy: `/health` answers ok, the queue is empty, the Webhook has no error and no pending updates, `getUpdates` has not been called, and Long Polling is off.
 - [ ] Channel: admin rights and posting permission are proven with `get-chat-member`, and the first test post is published with the owner's approval.
-- [ ] The user's visual confirmation: the user themselves has sent a real message to the bot and confirmed seeing "Thinking…" and the subtasks, the notification's appearance, and the draft going away after the final reply. Everything being ok from the server side is not enough; their client's behavior is only known through their own eyes.
+- [ ] The user's visual confirmation: the user themselves has sent a real message to the bot and confirmed seeing the subtask drafts (and being able to send more messages while a task runs), the notification's appearance, and the draft going away after the final reply. Everything being ok from the server side is not enough; their client's behavior is only known through their own eyes.
 
 ## 11. Common troubleshooting
 
 - **Check Worker health with curl, not Python urllib.** urllib gets a 403 error from Cloudflare's bot rules, and that is not a Worker failure.
 - **A direct Telegram API call from inside the VM may hang.** Call `getWebhookInfo` with `timeout 20`, and if it does not return, Worker health, queue stats, and recent successful deliveries are enough and the run ends; never wait for it in the background. On an unverified read, do not repair the Webhook or restart the message path.
 - **The draft stayed after the final reply:** the cause is almost always final delivery by editing the notification; the draft is cleared only by sending a new message. Delivery must be a separate message plus notification deletion, and the finalize response must return `via:"send"` and `status_deleted:true`.
-- **The draft text duplicates the notification:** the processor is not reporting subtasks, or stage text was put in the draft. The draft is only the live subtask; without a subtask it must be empty and "Thinking…".
+- **The draft text duplicates the notification:** the processor is not reporting subtasks, or stage text was put in the draft. The draft is only the live subtask; without a subtask no draft is sent at all (an empty draft occupies the send button).
 - **Duplicated ellipsis in the draft:** the subtask text ended with "..." or "…". Remove it; the Worker must also strip it when storing and displaying.
 - **Queue-cancel race:** cancelling the second task raced the main processor, and the task was picked up and announced stage 5 after the cancel was recorded. The processor must check controls before announcing stage 5 and at safe points.
 - **The notification is edited every second:** the queue tick must not edit the notification; it is only draft keepalive. Check the content signature and the `status_edits` counter.

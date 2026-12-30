@@ -31,8 +31,17 @@ and inside one session two tasks never run simultaneously.
    never a quote of the owner's raw text):
    `client.py summary <update_id> <title>`
 3. Stage 5 with real detail: `client.py stage <update_id> 5 <detail>`
-4. Live subtask draft on every change, never ending with "..." or "…":
-   `client.py subtask <update_id> <short text>`
+4. Live subtask draft, fresh and task-specific, never ending with "..." or
+   "…": report a new subtask before every major step and immediately after
+   every long operation, at the same rhythm as the cancel/notes checks.
+   The draft must say exactly what is being done now for this task.
+   Generic standalone text is forbidden: never report "Preparing the
+   answer", "Working on it", or "Processing your request". Good:
+   "Checking the Divar listing price", "Comparing the two offers",
+   "Writing the summary". Bad: "Preparing the answer".
+   `client.py subtask <update_id> <short text>` between stages, or carry it
+   with a stage report in one call:
+   `client.py stage <update_id> 5 <detail> --subtask <short text>`
 
 ## Steering notes and cancel (checked at step boundaries, no timed loop)
 

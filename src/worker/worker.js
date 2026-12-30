@@ -54,7 +54,9 @@ async function recordMessage(env,messageId,role,text,replyTo=null,updateId=null,
 // notification stays authoritative (six stages + details/cancel/queue buttons);
 // the draft shows ONLY the live subtask the processor reports (a short
 // English line, e.g. "checking the price"), never a copy of the notification. No subtask reported
-// yet -> empty draft, Telegram's native "Thinking…".
+// yet -> no draft is sent at all: an empty sendMessageDraft occupies the
+// Telegram send button, so the owner could not send new messages mid-task
+// (live bug fix). The draft appears only with real subtask text.
 const draftEnabled=env=>settingFlagDefaultOn(env,"draft_enabled");
 // Parallel thread sessions + mid-task steering (owner-approved 2026-12-28).
 // Session key = thread_id (0 = general chat). parallel_enabled is the ONE
@@ -339,6 +341,7 @@ async function sendDraft(env,id,textOverride=null){
     :await env.DB.prepare("SELECT COUNT(*) c FROM updates WHERE kind='task' AND "+openTaskClause()+" AND update_id<?").bind(id).first();
   if(ahead&&Number(ahead.c)>0)return null; // front task of its session streams (global front when parallel is off)
   const text=draftTextFor(row);
+  if(!text)return null; // never send an empty draft: it occupies the send button
   const hash=sig(text,{});
   if(textOverride===null&&hash===row.draft_hash&&Date.now()-Number(row.draft_updated_at||0)<12000)return true; // already showing, still fresh
   const sent=await tg(env,"sendMessageDraft",{chat_id:OWNER_CHAT_ID,draft_id:id,text,can_stop:false,keep_on_stop:false,...((parallel&&row.thread_id)?{message_thread_id:row.thread_id}:{})});
@@ -346,7 +349,7 @@ async function sendDraft(env,id,textOverride=null){
     await env.DB.prepare("UPDATE updates SET draft_state='failed',draft_id=?,updated_at=? WHERE update_id=?").bind(id,Date.now(),id).run().catch(()=>null);
     return null;
   }
-  await env.DB.prepare("UPDATE updates SET draft_id=?,draft_state=?,draft_hash=?,draft_updated_at=?,updated_at=? WHERE update_id=? AND status NOT IN ('done','cancelled') AND current_stage<7").bind(id,text?"streaming":"thinking",hash,Date.now(),Date.now(),id).run().catch(()=>null);
+  await env.DB.prepare("UPDATE updates SET draft_id=?,draft_state=?,draft_hash=?,draft_updated_at=?,updated_at=? WHERE update_id=? AND status NOT IN ('done','cancelled') AND current_stage<7").bind(id,"streaming",hash,Date.now(),Date.now(),id).run().catch(()=>null);
   return true;
  }catch{return null;}
 }
@@ -2526,8 +2529,9 @@ async function handleMuse(request,env,path){
  }
  if(path==="/muse/draft"&&request.method==="POST"){
    // Processor reports the live subtask here (short English line, no
-   // trailing ellipsis — the draft animates
-   // its own); empty text clears it back to Thinking….
+   // trailing ellipsis — the draft animates its own); empty text clears
+   // the subtask and sends no draft (an empty draft would occupy the
+   // send button).
    const sent=await sendDraft(env,Number(body.update_id),body.text!==undefined?String(body.text):null);
    return json({ok:sent===true,draft:sent===true,text:body.text!==undefined?cleanDraftText(body.text).slice(0,4096):null});
  }
