@@ -166,7 +166,7 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   const invalid={answers:{route:{choice:"simple"}}};
   const h=await makeEnv(
     [new Error("clef down"),clef("simple",0.9),invalid,invalid,clef("simple",0.9),new Error("clef_timeout"),clef("simple",0.95)],
-    [gpt("Recovered answer."),{response:"wrong shape"},{response:"wrong shape"},gpt("After timeout.")]
+    [gpt("Recovered answer."),{choices:[{message:{content:""}}]},{choices:[{message:{content:""}}]},gpt("After timeout.")]
   );
   await h.webhook(h.msg(1,"First simple question"));
   await h.webhook(h.msg(2,"Second simple question"));
@@ -349,6 +349,38 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   check("send: both sends failing escalates",h.tasks().length===1&&audit.outcome==="escalated"&&audit.reason==="send_failed");
 }
 
+// 16) Lenient final-field extraction; reasoning-only output audits its
+//     redacted shape and is never shown.
+{
+  const h=await makeEnv([clef("simple",0.9),clef("simple",0.9)],
+    [{response:"Paris."},
+     {choices:[{message:{content:"",reasoning_content:"secret chain of thought"},finish_reason:"length"}]},
+     {choices:[{message:{content:"",reasoning_content:"more secret"},finish_reason:"length"}]}]);
+  await h.webhook(h.msg(1,"What is the capital of France?"));
+  check("extract: alternate final field answers",!!h.labelSent()&&h.labelSent().body.text.includes("Paris."));
+  await h.webhook(h.msg(2,"What is the capital of France?"));
+  const audit=h.get("SELECT * FROM router_decisions WHERE original_update_id=2");
+  const shape=JSON.parse(audit.output_shape||"{}");
+  check("extract: reasoning-only escalates with shape",audit.reason==="answer_output_invalid"&&shape.content_len===0&&shape.reasoning_present===true&&shape.reasoning_len>0&&shape.finish_reason==="length");
+  check("extract: reasoning never shown or stored",!JSON.stringify(h.sent).includes("secret")&&!String(audit.output_shape).includes("secret"));
+}
+
+// 17) Quota exhaustion: latch until next UTC day, one agent notice, rule
+//     intents still answer, fast path returns after the reset day.
+{
+  const h=await makeEnv([new Error("429 quota exceeded: neurons allocation"),clef("simple",0.9)],[gpt("Paris.")]);
+  await h.webhook(h.msg(1,"What is the capital of France?"));
+  const notices=()=>h.all("SELECT * FROM updates WHERE kind='task' AND summary='Workers AI quota exhausted'");
+  check("quota: first failure escalates and notifies once",h.tasks().length===2&&notices().length===1);
+  check("quota: audit reason",h.get("SELECT * FROM router_decisions WHERE original_update_id=1").reason==="quota_exhausted");
+  await h.webhook(h.msg(2,"What is the capital of France?"));
+  check("quota: latched message escalates without model calls",h.clefCalls().length===1&&h.gptCalls().length===0&&notices().length===1);
+  check("quota: latched audit reason",h.get("SELECT * FROM router_decisions WHERE original_update_id=2").reason==="quota_exhausted");
+  await h.webhook(h.msg(3,"status"));
+  check("quota: rule intent still answers",h.sent.some(s=>s.method==="sendMessage"&&String(s.body.text||"").includes("worker generated")));
+  h.db.prepare("UPDATE settings SET value='2000-01-01' WHERE key='router_quota_exhausted_day'").run();
+  await h.webhook(h.msg(4,"What is the capital of France?"));
+  check("quota: fast path returns after reset day",h.clefCalls().length===2&&h.sent.some(s=>s.method==="sendMessage"&&String(s.body.text||"").includes("Paris.")));
 // 18) Button threshold boundary and button language. Confidence is the
 // worker probability (simple + ambiguous) versus agent.
 {

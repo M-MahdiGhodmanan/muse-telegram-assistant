@@ -6,8 +6,9 @@ def test_clef_decides_gpt_writes():
     js = read("src/worker/worker.js")
     assert '"@cf/cloudflare/clef-2"' in js
     assert '"@cf/openai/gpt-oss-120b"' in js
-    # Answer text comes from choices, never from a response field.
-    assert "choices?.[0]?.message?.content" in js
+    # Answer text comes from known final fields, reasoning never shown.
+    assert "choices?.[0]?.message" in js
+    assert "msg.content" in js
     # Clef choice question with the three routes.
     assert 'type:"choice"' in js
     for route in ("simple:", "ambiguous:", "agent:"):
@@ -55,6 +56,15 @@ def test_router_decision_audit_and_retry():
     assert "routerWriteAnswer(env,text,threadId,memory,true)" in answer
     # A failed worker send gets one fallback without reply parameters.
     assert "delete fallbackOpts.reply_parameters" in js
+    # Invalid answer output audits a redacted shape; reasoning never shown.
+    assert "output_shape" in js and "reasoning_present" in js
+    parse = js[js.index("function routerParseAnswerOutput"):js.index("async function routerWriteAnswer")]
+    assert "raw?.response" in parse and "output_text" in parse
+    # Quota exhaustion latches the model path until the next UTC day with
+    # exactly one agent notice task.
+    assert "router_quota_exhausted_day" in js
+    assert "quota_exhausted" in js
+    assert "Workers AI quota exhausted" in js
 
 def test_router_flag_default_off_and_isolation_gates():
     src = read("src/worker/build_worker.py")

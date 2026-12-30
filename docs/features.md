@@ -63,7 +63,15 @@ attempt: if the first attempt fails for any reason, including timeout,
 one light retry follows with no recent-message context, truncated worker
 memory, and half the token cap, so the worst answer wait stays 30
 seconds. After that it escalates silently. A failed worker send gets one
-fallback send without reply parameters before escalating. There
+fallback send without reply parameters before escalating. Invalid answer
+output is audit-logged with a redacted shape (content type and length,
+reasoning presence and length, finish reason; never any text), and the
+final answer text is read from any known final field while reasoning is
+never shown. If a model call fails with a quota or rate-limit error, the
+model path latches shut until the next UTC day (the daily Cloudflare
+reset): plain text escalates straight to the agent without calling the
+models, rule intents still answer from the worker, and exactly one
+notice task is queued for the agent per exhaustion period. There
 is no internal router budget; only Cloudflare limits apply.
 Only text goes through the router; voice, photos, and files go straight to
 the agent. Messages starting with `agent:`, the Persian equivalent, or

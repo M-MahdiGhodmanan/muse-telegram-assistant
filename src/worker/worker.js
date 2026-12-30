@@ -44,7 +44,8 @@ async function ensureSchema(env){
   "CREATE TABLE IF NOT EXISTS cf_counters(day TEXT NOT NULL,kind TEXT NOT NULL,n INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(day,kind))",
   "CREATE TABLE IF NOT EXISTS worker_memory(key TEXT PRIMARY KEY,category TEXT NOT NULL,value TEXT NOT NULL,updated_at INTEGER NOT NULL)",
   "CREATE TABLE IF NOT EXISTS router_tasks(original_update_id INTEGER PRIMARY KEY,worker_message_id INTEGER UNIQUE,original_message_id INTEGER,original_text TEXT NOT NULL,thread_id INTEGER,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,escalated_at INTEGER,escalated_update_id INTEGER)",
-  "CREATE TABLE IF NOT EXISTS router_decisions(original_update_id INTEGER PRIMARY KEY,thread_id INTEGER,choice TEXT,confidence REAL,outcome TEXT NOT NULL,reason TEXT,decision_attempts INTEGER NOT NULL DEFAULT 0,answer_attempts INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS router_decisions(original_update_id INTEGER PRIMARY KEY,thread_id INTEGER,choice TEXT,confidence REAL,outcome TEXT NOT NULL,reason TEXT,decision_attempts INTEGER NOT NULL DEFAULT 0,answer_attempts INTEGER NOT NULL DEFAULT 0,output_shape TEXT,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL)",
+  "ALTER TABLE router_decisions ADD COLUMN output_shape TEXT",
   "ALTER TABLE updates ADD COLUMN router_escalated INTEGER NOT NULL DEFAULT 0"
  ];
  for(const s of stmts){try{await env.DB.prepare(s).run();}catch{}}
@@ -919,7 +920,8 @@ async function aiTranslate(env,text){
 // the small "worker generated" label and, up to 0.75, the button. Recent chat
 // messages never enter the routing decision; they remain context for the
 // answer model only. Every router outcome is audit-logged in
-// router_decisions (choice, confidence, outcome, reason, attempt counts;
+// router_decisions (choice, confidence, outcome, reason, attempt counts,
+// and the redacted shape of invalid answer output;
 // never the owner message text) with 7-day retention, so an escalation can
 // always be attributed to the agent choice or a model failure. Replying to a worker answer with an explicit agent request
 // always works and is the primary route. The agent receives only the
@@ -1055,16 +1057,42 @@ async function routerCallWithRetry(fn){
   try{return {value:await fn(),attempts};}
   catch(e){
    const m=String(e&&e.message||"");
-   if(attempts>=2||m==="clef_timeout"||m==="answer_model_timeout"){e.routerAttempts=attempts;throw e;}
+   if(attempts>=2||m==="clef_timeout"||m==="answer_model_timeout"||routerQuotaError(e)){e.routerAttempts=attempts;throw e;}
   }
  }
 }
 function routerErrorReason(e,stage){
  // Sanitized audit reason codes only; provider error text is never stored.
  const m=String(e&&e.message||"");
+ if(routerQuotaError(e))return "quota_exhausted";
  if(m==="clef_timeout"||m==="answer_model_timeout"||m==="answer_output_invalid")return m;
  if(m.startsWith("clef_"))return m;
  return stage+"_model_error";
+}
+function routerQuotaError(e){
+ // Provider quota / rate-limit exhaustion. There is no remaining-quota
+ // query on the Workers AI binding, so the provider error is the signal.
+ const m=String(e&&e.message||e||"").toLowerCase();
+ const status=Number(e&&e.status||e&&e.code||0);
+ return status===429||/quota|rate.?limit|too many requests|neurons|exceeded.*(limit|allocation)|allocation.*exceeded/.test(m);
+}
+const routerUtcDay=()=>new Date().toISOString().slice(0,10);
+async function routerQuotaLatched(env){
+ try{return (await getSetting(env,"router_quota_exhausted_day"))?.value===routerUtcDay();}catch{return false;}
+}
+async function routerLatchQuota(env){
+ // First quota failure of the UTC day: latch the model path until the
+ // daily Cloudflare reset and queue exactly one notice task for the agent.
+ // Later failures the same day neither re-notify nor call the models.
+ try{
+  if(await routerQuotaLatched(env))return;
+  await setSetting(env,"router_quota_exhausted_day",routerUtcDay());
+  const now=Date.now(),noticeId=-now;
+  const text="[System notice] The Workers AI quota for the worker router models is exhausted. Until the daily Cloudflare reset (next UTC day), plain text messages are escalated straight to you instead of the worker fast path; rule intents still answer from the worker. Please let the owner know. No further notice will be sent for this exhaustion period.";
+  const synthetic={update_id:noticeId,message:{message_id:undefined,from:{id:OWNER_ID},chat:{id:OWNER_CHAT_ID,type:"private"},text}};
+  const ins=await env.DB.prepare("INSERT OR IGNORE INTO updates(update_id,kind,status,payload,summary,current_stage,stage_detail,details_expanded,spinner_frame,created_at,updated_at,thread_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").bind(noticeId,"task","ready",JSON.stringify(synthetic),"Workers AI quota exhausted",3,"",0,0,now,now,null).run();
+  if(ins.meta&&ins.meta.changes>0)await env.INBOX_QUEUE.send({update_id:noticeId,kind:"task"});
+ }catch{}
 }
 async function routerAudit(env,updateId,threadId,fields){
  // Decision audit trail (7-day retention): choice, confidence, outcome,
@@ -1072,7 +1100,7 @@ async function routerAudit(env,updateId,threadId,fields){
  // An audit failure must never change routing behavior.
  try{
   const now=Date.now();
-  await env.DB.prepare("INSERT INTO router_decisions(original_update_id,thread_id,choice,confidence,outcome,reason,decision_attempts,answer_attempts,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(original_update_id) DO UPDATE SET thread_id=excluded.thread_id,choice=excluded.choice,confidence=excluded.confidence,outcome=excluded.outcome,reason=excluded.reason,decision_attempts=excluded.decision_attempts,answer_attempts=excluded.answer_attempts,expires_at=excluded.expires_at").bind(updateId,threadId,fields.choice??null,fields.confidence??null,fields.outcome,fields.reason||null,fields.decisionAttempts||0,fields.answerAttempts||0,now,now+7*86400000).run();
+  await env.DB.prepare("INSERT INTO router_decisions(original_update_id,thread_id,choice,confidence,outcome,reason,decision_attempts,answer_attempts,output_shape,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(original_update_id) DO UPDATE SET thread_id=excluded.thread_id,choice=excluded.choice,confidence=excluded.confidence,outcome=excluded.outcome,reason=excluded.reason,decision_attempts=excluded.decision_attempts,answer_attempts=excluded.answer_attempts,output_shape=excluded.output_shape,expires_at=excluded.expires_at").bind(updateId,threadId,fields.choice??null,fields.confidence??null,fields.outcome,fields.reason||null,fields.decisionAttempts||0,fields.answerAttempts||0,fields.outputShape||null,now,now+7*86400000).run();
  }catch{}
 }
 function routerParseClefOutput(raw){
@@ -1128,12 +1156,26 @@ async function routerDecide(env,text,memory){
 function routerParseAnswerOutput(raw){
  // GPT-OSS returns the OpenAI chat-completions shape; the answer text lives
  // in choices[0].message.content. Reasoning fields are never shown.
- const content=raw?.choices?.[0]?.message?.content;
+ // Final-answer text only, from any known final field. Reasoning fields
+ // are never shown. On invalid output, attach a redacted shape (types and
+ // lengths only, never text) so the audit can attribute the failure.
+ const msg=raw?.choices?.[0]?.message||{};
+ const partText=v=>typeof v==="string"?v:Array.isArray(v)?v.map(p=>typeof p==="string"?p:String(p?.text||p?.output_text||"")).join(""):"";
+ const candidates=[msg.content,raw?.choices?.[0]?.text,msg.text,raw?.response,raw?.output_text,raw?.result?.response,raw?.result?.output_text];
  let text="";
- if(typeof content==="string")text=content;
- else if(Array.isArray(content))text=content.map(p=>typeof p==="string"?p:String(p?.text||"")).join("");
- text=text.trim();
- if(!text)throw new Error("answer_output_invalid");
+ for(const c of candidates){text=partText(c).trim();if(text)break;}
+ if(!text){
+  const reasoning=msg.reasoning_content??msg.reasoning??raw?.choices?.[0]?.reasoning_content??null;
+  const err=new Error("answer_output_invalid");
+  err.outputShape=JSON.stringify({
+   content_type:Array.isArray(msg.content)?"array":typeof msg.content,
+   content_len:partText(msg.content).length,
+   reasoning_present:reasoning!=null&&String(reasoning).length>0,
+   reasoning_len:reasoning==null?0:String(reasoning).length,
+   finish_reason:String(raw?.choices?.[0]?.finish_reason||raw?.finish_reason||"").slice(0,40)||null,
+  });
+  throw err;
+ }
  return text.slice(0,3000);
 }
 async function routerWriteAnswer(env,text,threadId,memory,light=false){
@@ -1162,6 +1204,7 @@ async function routerAnswerWithRetry(env,text,threadId,memory){
  // transient error, or invalid output). Worst answer wait stays 30s.
  try{return {value:await routerWriteAnswer(env,text,threadId,memory,false),attempts:1};}
  catch(e){
+  if(routerQuotaError(e)){e.routerAttempts=1;throw e;}
   try{return {value:await routerWriteAnswer(env,text,threadId,memory,true),attempts:2};}
   catch(e2){e2.routerAttempts=2;throw e2;}
  }
@@ -1228,6 +1271,12 @@ async function handleWorkerRouter(env,update,msg){
   }
   if(intent){page=intent;}
   else{
+   if(await routerQuotaLatched(env)){
+    // Quota exhausted earlier today: escalate without calling the models
+    // until the daily Cloudflare reset. Rule intents above still answer.
+    await routerAudit(env,update.update_id,threadId,{...auditState,outcome:"escalated",reason:"quota_exhausted"});
+    return false;
+   }
    if(!await aiEnabled(env)){
     await routerAudit(env,update.update_id,threadId,{...auditState,outcome:"escalated",reason:"ai_disabled"});
     return false;
@@ -1239,6 +1288,7 @@ async function handleWorkerRouter(env,update,msg){
     decision=r.value;auditState.decisionAttempts=r.attempts;
    }catch(e){
     auditState.decisionAttempts=e.routerAttempts||1;
+    if(routerQuotaError(e))await routerLatchQuota(env);
     await routerAudit(env,update.update_id,threadId,{...auditState,outcome:"escalated",reason:routerErrorReason(e,"decision")});
     return false;
    }
@@ -1255,7 +1305,8 @@ async function handleWorkerRouter(env,update,msg){
     answer=r.value;auditState.answerAttempts=r.attempts;
    }catch(e){
     auditState.answerAttempts=e.routerAttempts||1;
-    await routerAudit(env,update.update_id,threadId,{...auditState,outcome:"escalated",reason:routerErrorReason(e,"answer")});
+    if(routerQuotaError(e))await routerLatchQuota(env);
+    await routerAudit(env,update.update_id,threadId,{...auditState,outcome:"escalated",reason:routerErrorReason(e,"answer"),outputShape:e.outputShape||null});
     return false;
    }
   }
