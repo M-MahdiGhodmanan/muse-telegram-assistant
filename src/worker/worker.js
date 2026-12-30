@@ -353,7 +353,7 @@ const cleanDraftText=t=>String(t||"").trim().replace(/(?:\s*(?:…|\.{2,}))+\s*$
 // Owner 2026-12-28: notification never shows the raw owner text. Before the
 // processor wakes there is no title line; its first act is reporting a short
 // clean English task title (stored in updates.task_title), which then shows.
-const cleanTaskTitle=t=>cleanDraftText(String(t||"").replace(/\s+/g," ")).replace(/^[«"'“]+|[»"'”]+$/g,"").trim().slice(0,80);
+const cleanTaskTitle=t=>cleanDraftText(String(t||"").replace(/\s+/g," ")).replace(/^[«"'“]+|[»"'”]+$/g,"").trim().split(" ").slice(0,12).join(" ").slice(0,120);
 function draftTextFor(row){
  const t=cleanDraftText(row.draft_text);
  return t.length>4096?t.slice(0,4096):t;
@@ -863,8 +863,9 @@ async function aiChat(env,system,user,maxTokens=300){
  return String(r?.response||"").trim();
 }
 async function aiMakeTitle(env,text){
- const system="Create only one short English title for each user request. Rules: maximum 6 words, a noun phrase, no full sentence verb, no quotes or trailing period, no explanation. Examples:\nRequest: find the price of a Samsung phone on Divar\nTitle: Samsung phone price search\nRequest: make an advertising poster for a shoe\nTitle: Shoe advertising poster creation\nRequest: remind me tomorrow at 9 to exercise\nTitle: Tomorrow exercise reminder";
- const out=await aiChat(env,system,"Request: "+String(text).slice(0,800)+"\nTitle:",24);
+ const system="Create only one short English title for each user request. Rules: maximum 12 words, a noun phrase, no full sentence verb, no quotes or trailing period, no explanation. Examples:\nRequest: find the price of a Samsung phone on Divar\nTitle: Samsung phone price search\nRequest: make an advertising poster for a shoe\nTitle: Shoe advertising poster creation\nRequest: remind me tomorrow at 9 to exercise\nTitle: Tomorrow exercise reminder";
+ const r=await env.AI.run("@cf/openai/gpt-oss-20b",{messages:[{role:"system",content:system},{role:"user",content:"Request: "+String(text).slice(0,800)+"\nTitle:"}],max_tokens:512,temperature:0.2,reasoning_effort:"low"});
+ const out=String(r?.choices?.[0]?.message?.content||r?.response||"").trim();
  return cleanTaskTitle(out.split("\n")[0].replace(/^Title:\s*/,""));
 }
 async function aiInstantTitle(env,id,text){
@@ -1328,7 +1329,7 @@ async function handleWorkerRouter(env,update,msg){
   if(page){
    pageBody=await pageText(env,page);
    replyMarkup=await pageButtons(env,page,[]);
-   sendBody=pageBody+"\n\n"+label;
+   sendBody=pageBody;
    sendOpts={reply_markup:replyMarkup,...(threadId?{message_thread_id:threadId}:{}),...(msg.message_id?{reply_parameters:{message_id:msg.message_id}}:{})};
   }else{
    const fa=persianRatio(text)>0.3;
@@ -1348,7 +1349,7 @@ async function handleWorkerRouter(env,update,msg){
    const fallbackOpts={...sendOpts};delete fallbackOpts.reply_parameters;
    sent=await sendOwner(env,sendBody,fallbackOpts);
   }
-  if(page&&sent?.message_id)await env.DB.prepare("INSERT OR REPLACE INTO menu_state(message_id,page,signature,updated_at) VALUES(?,?,?,?)").bind(sent.message_id,page,sig(pageBody+"\n\n"+label,replyMarkup),Date.now()).run().catch(()=>null);
+  if(page&&sent?.message_id)await env.DB.prepare("INSERT OR REPLACE INTO menu_state(message_id,page,signature,updated_at) VALUES(?,?,?,?)").bind(sent.message_id,page,sig(pageBody,replyMarkup),Date.now()).run().catch(()=>null);
   if(!sent?.message_id){
    await env.DB.prepare("DELETE FROM router_tasks WHERE original_update_id=?").bind(update.update_id).run().catch(()=>null);
    await env.DB.prepare("DELETE FROM updates WHERE update_id=? AND kind='router'").bind(update.update_id).run().catch(()=>null);

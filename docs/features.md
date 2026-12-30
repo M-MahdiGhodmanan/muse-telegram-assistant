@@ -31,8 +31,8 @@ Worker itself, with as much autonomy as the request allows:
 
 1. **Rule intents** (no model): status, queue, reminders, checklists, cancel
    latest task, and help, recognized from short English or Persian phrases
-   and answered from the existing page builders, labelled
-   `worker generated`.
+   and answered from the existing page builders, without the
+   `worker generated` label (only model answers carry it).
 2. **Clef 2 decides** (`@cf/cloudflare/clef-2`): the sole routing
    decision-maker (simple / ambiguous / agent) and the sole source of the
    confidence percentage. Worker memory enters its state as routing

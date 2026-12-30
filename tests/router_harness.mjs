@@ -59,6 +59,7 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
         if(next===undefined)throw new Error("no mock clef response queued");
         return next;
       }
+      if(model.includes("gpt-oss-20b"))return {choices:[{message:{content:"Test title"}}]};
       if(model.includes("gpt-oss")){
         const next=gptQueue.shift();
         if(next instanceof Error)throw next;
@@ -83,7 +84,7 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   const get=(sql,...args)=>db.prepare(sql).get(...args);
   const all=(sql,...args)=>db.prepare(sql).all(...args);
   const clefCalls=()=>aiCalls.filter(c=>c.model.includes("clef"));
-  const gptCalls=()=>aiCalls.filter(c=>c.model.includes("gpt-oss"));
+  const gptCalls=()=>aiCalls.filter(c=>c.model.includes("gpt-oss-120b"));
   const labelSent=()=>sent.find(s=>s.method==="sendMessage"&&String(s.body.text||"").includes("worker generated"));
   const tasks=()=>all("SELECT * FROM updates WHERE kind='task' ORDER BY update_id");
   return {db,env,sent,queue,aiCalls,webhook,muse,msg,get,all,clefCalls,gptCalls,labelSent,tasks};
@@ -205,8 +206,8 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
 {
   const h=await makeEnv([],[]);
   await h.webhook(h.msg(1,"وضعیت"));
-  const sent=h.labelSent();
-  check("rule: status page with plain label",!!sent&&sent.body.text.includes("<i>worker generated</i>")&&!sent.body.text.includes("%"));
+  const sent=h.sent.find(s=>s.method==="sendMessage");
+  check("rule: status page without worker label",!!sent&&!sent.body.text.includes("worker generated"));
   check("rule: no model calls",h.aiCalls.length===0);
   await h.webhook(h.msg(2,"لغو کن"));
   check("rule: cancel handled without task",h.tasks().length===0);
@@ -340,8 +341,8 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
 {
   const h=await makeEnv([],[],true,{failSends:1});
   await h.webhook(h.msg(1,"status"));
-  const sends=h.sent.filter(s=>s.method==="sendMessage"&&String(s.body.text||"").includes("worker generated"));
-  check("send: rule page fallback delivers",sends.length===2&&!sends[1].body.reply_parameters&&h.tasks().length===0);
+  const sends=h.sent.filter(s=>s.method==="sendMessage");
+  check("send: rule page fallback delivers without label",sends.length===2&&!sends[1].body.reply_parameters&&!sends[1].body.text.includes("worker generated")&&h.tasks().length===0);
 }
 {
   const h=await makeEnv([clef("simple",0.9)],[gpt("Paris.")],true,{failSends:2});
@@ -378,7 +379,7 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   check("quota: latched message escalates without model calls",h.clefCalls().length===1&&h.gptCalls().length===0&&notices().length===1);
   check("quota: latched audit reason",h.get("SELECT * FROM router_decisions WHERE original_update_id=2").reason==="quota_exhausted");
   await h.webhook(h.msg(3,"status"));
-  check("quota: rule intent still answers",h.sent.some(s=>s.method==="sendMessage"&&String(s.body.text||"").includes("worker generated")));
+  check("quota: rule intent still answers",h.get("SELECT outcome FROM router_decisions WHERE original_update_id=3")?.outcome==="worker_answer");
   h.db.prepare("UPDATE settings SET value='2000-01-01' WHERE key='router_quota_exhausted_day'").run();
   await h.webhook(h.msg(4,"What is the capital of France?"));
   check("quota: fast path returns after reset day",h.clefCalls().length===2&&h.sent.some(s=>s.method==="sendMessage"&&String(s.body.text||"").includes("Paris.")));
@@ -494,6 +495,18 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   const rows=h.all("SELECT * FROM router_decisions WHERE outcome='worker_answer' AND answer_attempts=1");
   check("soak: 50/50 worker answers first attempt",labels.length===50&&rows.length===50&&h.tasks().length===0);
   check("soak: every answer call low reasoning, cap 2048",h.gptCalls().every(c=>c.opts.reasoning_effort==="low"&&c.opts.max_tokens===2048));
+}
+
+// 25) Task title generation: gpt-oss-20b, low reasoning, 12-word prompt.
+{
+  const h=await makeEnv([],[]);
+  await h.webhook(h.msg(1,"agent: plan a detailed marketing campaign for the new shoe product launch"));
+  await new Promise(r=>setTimeout(r,50));
+  const call=h.aiCalls.find(c=>c.model.includes("gpt-oss-20b"));
+  check("title: gpt-oss-20b with low reasoning",!!call&&call.opts.reasoning_effort==="low"&&call.opts.max_tokens>=256);
+  check("title: prompt allows 12 words",!!call&&call.opts.messages[0].content.includes("maximum 12 words"));
+  const row=h.get("SELECT task_title FROM updates WHERE update_id=1");
+  check("title: stored from choices content",row.task_title==="Test title");
 }
 
 console.log(failures===0?"ALL HARNESS CHECKS PASSED":failures+" HARNESS CHECKS FAILED");
