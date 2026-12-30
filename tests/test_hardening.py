@@ -12,6 +12,12 @@ def test_build_refuses_placeholder_config():
         assert r.returncode != 0
         assert "Refusing to build" in (r.stdout + r.stderr)
 
+def test_worker_has_no_console_log():
+    # Worker ships without console.log: no debug or error logging calls in
+    # the template source or the generated output.
+    assert "console.log" not in read("src/worker/build_worker.py")
+    assert "console.log" not in read("src/worker/worker.js")
+
 def test_finalize_done_only_after_delivery():
     js = read("src/worker/worker.js")
     assert "duplicate:true" in js

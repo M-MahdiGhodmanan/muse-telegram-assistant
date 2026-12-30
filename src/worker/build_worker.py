@@ -81,10 +81,10 @@ function equal(a,b){if(!a||!b||a.length!==b.length)return false;let d=0;for(let 
 async function secretOk(value,hash){return !!value&&equal(await sha256(value),hash);}
 async function readJsonCapped(request,limit){const buf=await request.arrayBuffer();if(buf.byteLength>limit)return {tooLarge:true};if(!buf.byteLength)return {value:{}};try{return {value:JSON.parse(new TextDecoder().decode(buf))};}catch{return {badJson:true};}}
 
-async function tg(env,method,body){if(!env.TELEGRAM_BOT_TOKEN)return null;try{const r=await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});const d=await r.json().catch(()=>null);if(d&&!d.ok){console.log(JSON.stringify({tg_error:method,code:d.error_code||r.status,description:String(d.description||"").slice(0,200)}));if(body?.message_thread_id&&/TOPIC_ID_INVALID|message thread not found/i.test(d.description||""))await forgetTopic(env,body.message_thread_id).catch(()=>null);}return d&&d.ok?d.result:null;}catch(e){console.log(JSON.stringify({tg_error:method,description:String(e&&e.message||e).slice(0,200)}));return null;}}
+async function tg(env,method,body){if(!env.TELEGRAM_BOT_TOKEN)return null;try{const r=await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});const d=await r.json().catch(()=>null);if(d&&!d.ok){if(body?.message_thread_id&&/TOPIC_ID_INVALID|message thread not found/i.test(d.description||""))await forgetTopic(env,body.message_thread_id).catch(()=>null);}return d&&d.ok?d.result:null;}catch{return null;}}
 const esc=s=>String(s??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 const plain=s=>String(s??"").replace(/<[^>]+>/g,"").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&amp;/g,"&");
-async function tgRaw(env,method,body){if(!env.TELEGRAM_BOT_TOKEN)return {ok:false,description:"no_token"};try{const r=await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});const d=await r.json().catch(()=>({ok:false,description:"bad_json"}));if(!d.ok)console.log(JSON.stringify({tg_error:method,code:d.error_code||r.status,description:String(d.description||"").slice(0,200)}));return d;}catch(e){console.log(JSON.stringify({tg_error:method,description:String(e&&e.message||e).slice(0,200)}));return {ok:false,description:String(e&&e.message||e)};}}
+async function tgRaw(env,method,body){if(!env.TELEGRAM_BOT_TOKEN)return {ok:false,description:"no_token"};try{const r=await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});const d=await r.json().catch(()=>({ok:false,description:"bad_json"}));return d;}catch(e){return {ok:false,description:String(e&&e.message||e)};}}
 let schemaReady=false;
 async function ensureSchema(env){
  if(schemaReady)return;
@@ -1196,7 +1196,6 @@ async function escalateRouterTask(env,selector,escalationUpdateId){
   return {handled:true,escalated:true};
  }catch(e){
   await env.DB.prepare("UPDATE router_tasks SET escalated_at=NULL,escalated_update_id=NULL WHERE original_update_id=? AND escalated_update_id=?").bind(row.original_update_id,escalationUpdateId).run().catch(()=>null);
-  console.error(JSON.stringify({router_error:"escalation_failed",description:String(e&&e.message||e).slice(0,200)}));
   return {handled:true,escalated:false};
  }
 }
@@ -1240,7 +1239,6 @@ async function handleWorkerRouter(env,update,msg){
     confidence=decision.confidence;
     answer=await routerWriteAnswer(env,text,threadId,memory);
    }catch(e){
-    console.error(JSON.stringify({router_error:"model_failed",description:String(e&&e.message||e).slice(0,200)}));
     return false;
    }
   }
@@ -1276,7 +1274,6 @@ async function handleWorkerRouter(env,update,msg){
   await env.DB.prepare("UPDATE router_tasks SET worker_message_id=? WHERE original_update_id=?").bind(sent.message_id,update.update_id).run().catch(()=>null);
   return true;
  }catch(e){
-  console.error(JSON.stringify({router_error:"router_failed",description:String(e&&e.message||e).slice(0,200)}));
   return false;
  }
 }
@@ -2831,7 +2828,7 @@ export default {
  async queue(batch,env){
    await cfCount(env,"queue_messages",batch.messages.length);
    for(const message of batch.messages){
-     if(Number(message.attempts||0)>10){console.log(JSON.stringify({queue_poison_dropped:true,attempts:message.attempts}));message.ack();continue;}
+     if(Number(message.attempts||0)>10){message.ack();continue;}
      try{
        if(message.body.type==="animate")await draftTick(env,message.body.update_id);
        else if(message.body.type==="transcribe")await transcribeTask(env,message.body.update_id);
