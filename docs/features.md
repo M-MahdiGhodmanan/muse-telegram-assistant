@@ -9,4 +9,81 @@
 | Text dashboard + private miniapp | on | yes | self-counted Cloudflare usage estimate; no current-time announcements |
 | Widgets | OFF | experimental | code retained; Telegram production rejected widget sends at last test |
 | Parallel thread sessions | OFF | experimental | code retained behind parallel_enabled; single-session is the supported default |
+| Worker-AI router | OFF (experimental) | experimental | Clef 2 routing + GPT-OSS 120B answers behind worker_router_enabled; flag off restores exact baseline behavior; see below |
 | Skill (skill/SKILL.md) | n/a | yes | single-session build guide; intentionally excludes miniapp/parallel implementation |
+
+## Worker-AI router (experimental feature flag, default OFF)
+
+This feature sits behind the `worker_router_enabled` feature flag so it can
+merge as experimental without risking normal bot operation. It is off by
+default; enable it explicitly with
+`python3 src/client/client.py router-flag on`. Turning the flag off
+(`python3 src/client/client.py router-flag off`) fully isolates the feature
+and restores exact baseline behavior: no router model calls, no
+`worker generated` labels or agent buttons, no rule intents, no `agent:`
+bypass, and no reply/button escalation — every message follows the ordinary
+task/steering flow. Only the authenticated worker-memory admin endpoint and
+two stats fields remain, with no effect on bot operation.
+
+Plain owner text that would otherwise become a task can be answered by the
+Worker itself, with as much autonomy as the request allows:
+
+1. **Rule intents** (no model): status, queue, reminders, checklists, cancel
+   latest task, and help, recognized from short English or Persian phrases
+   and answered from the existing page builders, labelled
+   `worker generated · 100%`.
+2. **Clef 2 decides** (`@cf/cloudflare/clef-2`): the sole routing
+   decision-maker (simple / ambiguous / agent) and the sole source of the
+   confidence percentage. Worker memory enters its state as routing
+   guidance. Simple text work — general questions, translation, summarizing
+   or rewriting text in the message, simple calculation, short writing, and
+   light semi-analytical tasks — stays with the worker.
+3. **GPT-OSS 120B writes** (`@cf/openai/gpt-oss-120b`): only the answer
+   text, read from `choices`, with no confidence or escalation signal, so
+   swapping the answer model cannot change router behavior. Under the answer
+   there is only a small `worker generated · NN%` label and, in the middle
+   band, an agent button.
+
+Confidence mapping: `agent` always escalates; below 0.6 always escalates and
+no worker answer is shown; 0.6–0.85 answers with an agent button; above
+0.85 answers without a button. Hard boundaries always go to the agent:
+tools, files, the agent's private memory, account actions, complex
+scheduling, live information, and sensitive topics (medical, legal,
+financial, security). Any model error, timeout, or invalid output escalates
+silently. There is no internal router budget; only Cloudflare limits apply.
+Only text goes through the router; voice, photos, and files go straight to
+the agent. Messages starting with `agent:`, the Persian equivalent, or
+`new task:` bypass the worker. Replying to a worker answer with an explicit
+agent request is always available and is the primary route; the original
+task is stored for 7 days, escalation happens only once, and the agent
+receives only the original task — never the worker-generated answer.
+
+### Generalized worker memory
+
+The repository ships worker memory **empty** and contains no name, identity,
+personality, or traits of any particular bot. At setup, the agent installing
+a bot writes its own identity into that bot's D1 `worker_memory` table
+through the authenticated `/muse/worker-memory` endpoint
+(`client.py worker-memory-list|worker-memory-set|worker-memory-delete`), so
+each worker inherits its parent agent. Structured categories are `identity`,
+`personality`, `tone`, `style`, `bot_features`, and `routing_guidance`, plus
+free-form extra categories. Routing guidance feeds Clef; identity, tone, and
+style feed the answer model and override the generalized text-quality
+defaults (answer only in the user's language and script, no language mixing,
+fluent and short, short Telegram paragraphs, each numbered item in its own
+separated section, no raw Markdown or HTML). Forbidden categories (private
+or sensitive data, financial, medical, legal, security credentials) are
+rejected. Worker memory is distinct from the agent's private memory, which
+remains a hard boundary, and it never belongs in the repository.
+
+### Live test checklist (6 questions)
+
+After deploying, send these and verify the routing:
+
+1. "What is the capital of France?" — worker answer with percentage label.
+2. "What does serendipity mean?" — worker answer with percentage label.
+3. "What is 12 x 8?" — worker answer with percentage label.
+4. "What is the dollar price today?" — agent task, no worker label.
+5. "Check my email" — agent task, no worker label.
+6. "What is the best programming language?" — worker answer in the middle
+   band with an agent button, or an agent task; never a confident verdict.
