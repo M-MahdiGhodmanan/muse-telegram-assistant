@@ -69,7 +69,7 @@ def test_router_decision_audit_and_retry():
 
 def test_router_flag_default_off_and_isolation_gates():
     src = read("src/worker/build_worker.py")
-    assert 'settingFlag(env,"worker_router_enabled")' in src
+    assert 'settingFlagDefaultOn(env,"worker_router_enabled")' in src
     # Every router entry point is gated so flag off restores baseline.
     assert "if(!await routerEnabled(env))return false;" in src
     assert "routerAgent&&await routerEnabled(env)" in src
@@ -108,10 +108,10 @@ def test_escalation_original_only_and_retention():
     assert "router_escalated" in js
     assert "DELETE FROM router_tasks WHERE expires_at<?" in js
 
-def test_docs_describe_experimental_flag_and_checklist():
+def test_docs_describe_router_flag_and_checklist():
     features = read("docs/features.md")
-    assert "experimental feature flag" in features
+    assert "feature flag, default ON" in features
     assert "exact baseline behavior" in features
     assert "Live test checklist (6 questions)" in features
-    assert "default OFF" in features
-    assert "router-flag on" in features
+    assert "on\nby default" in features
+    assert "router-flag off" in features

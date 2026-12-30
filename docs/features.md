@@ -10,15 +10,14 @@
 | Bilingual menu/dashboard UI (Persian/English) | English default | yes | language toggle in the dashboard mini app and home menu; choice persists in D1 settings (`ui_language`); Persian renders right-to-left in the mini app |
 | Widgets | OFF | experimental | code retained; Telegram production rejected widget sends at last test |
 | Parallel thread sessions | OFF | experimental | code retained behind parallel_enabled; single-session is the supported default |
-| Worker-AI router | OFF (experimental) | experimental | Clef 2 routing + GPT-OSS 120B answers behind worker_router_enabled; flag off restores exact baseline behavior; see below |
+| Worker-AI router | ON | supported | Clef 2 routing + GPT-OSS 120B answers behind worker_router_enabled; flag off restores exact baseline behavior; see below |
 | Skill (skill/SKILL.md) | n/a | yes | single-session build guide; intentionally excludes miniapp/parallel implementation |
 
-## Worker-AI router (experimental feature flag, default OFF)
+## Worker-AI router (feature flag, default ON)
 
-This feature sits behind the `worker_router_enabled` feature flag so it can
-merge as experimental without risking normal bot operation. It is off by
-default; enable it explicitly with
-`python3 src/client/client.py router-flag on`. Turning the flag off
+This feature sits behind the `worker_router_enabled` feature flag and is on
+by default in the stable release; a deployment that explicitly turned it off
+stays off. Turning the flag off
 (`python3 src/client/client.py router-flag off`) fully isolates the feature
 and restores exact baseline behavior: no router model calls, no
 `worker generated` labels or agent buttons, no rule intents, no `agent:`

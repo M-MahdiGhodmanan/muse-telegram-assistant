@@ -23,7 +23,7 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   const db=new DatabaseSync(":memory:");
   db.exec(SCHEMA);
   if(opts.oldAuditTable)db.exec("CREATE TABLE router_decisions(original_update_id INTEGER PRIMARY KEY,thread_id INTEGER,choice TEXT,confidence REAL,outcome TEXT NOT NULL,reason TEXT,decision_attempts INTEGER NOT NULL DEFAULT 0,answer_attempts INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL)");
-  if(routerOn)db.prepare("INSERT INTO settings(key,value) VALUES(?,?)").run("worker_router_enabled","1");
+  db.prepare("INSERT INTO settings(key,value) VALUES(?,?)").run("worker_router_enabled",routerOn?"1":"0");
   const sent=[],queue=[],aiCalls=[];
   let mid=1000;
   globalThis.fetch=async(url,opts={})=>{
@@ -383,6 +383,8 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   h.db.prepare("UPDATE settings SET value='2000-01-01' WHERE key='router_quota_exhausted_day'").run();
   await h.webhook(h.msg(4,"What is the capital of France?"));
   check("quota: fast path returns after reset day",h.clefCalls().length===2&&h.sent.some(s=>s.method==="sendMessage"&&String(s.body.text||"").includes("Paris.")));
+}
+
 // 18) Button threshold boundary and button language. Confidence is the
 // worker probability (simple + ambiguous) versus agent.
 {
@@ -397,29 +399,6 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   check("button: worker probability above 0.75 hides button",!labels[1].body.reply_markup);
   const audit=h.get("SELECT confidence FROM router_decisions WHERE original_update_id=1");
   check("confidence: simple+ambiguous summed",Math.abs(audit.confidence-0.75)<1e-9);
-  check("button: Persian answer gets Persian button",labels[2].body.reply_markup?.inline_keyboard?.[0]?.[0]?.text==="پاسخ ایجنت");
-  check("button: English answer gets English button",labels[0].body.reply_markup?.inline_keyboard?.[0]?.[0]?.text==="Agent answer");
-}
-
-// 26) No per-option probabilities: raw score kept, button forced.
-{
-  const h=await makeEnv([{answers:{route:{choice:"simple",confidence:0.99}}}],[gpt("Paris.")]);
-  await h.webhook(h.msg(1,"What is the capital of France?"));
-  const sent=h.labelSent();
-  check("confidence: raw fallback forces button",!!sent.body.reply_markup);
-  check("confidence: raw fallback audited",h.get("SELECT confidence FROM router_decisions WHERE original_update_id=1").confidence===0.99);
-}
-
-// 18) Button threshold boundary and button language.
-{
-  const h=await makeEnv([clef("simple",0.85),clef("simple",0.86),clef("simple",0.5)],
-    [gpt("A."),gpt("B."),gpt("پاسخ فارسی.")]);
-  await h.webhook(h.msg(1,"First question"));
-  await h.webhook(h.msg(2,"Second question"));
-  await h.webhook(h.msg(3,"پایتخت فرانسه کجاست؟"));
-  const labels=h.sent.filter(s=>s.method==="sendMessage"&&String(s.body.text||"").includes("worker generated"));
-  check("button: 0.85 shows button",!!labels[0].body.reply_markup);
-  check("button: 0.86 hides button",!labels[1].body.reply_markup);
   check("button: Persian answer gets Persian button",labels[2].body.reply_markup?.inline_keyboard?.[0]?.[0]?.text==="پاسخ ایجنت");
   check("button: English answer gets English button",labels[0].body.reply_markup?.inline_keyboard?.[0]?.[0]?.text==="Agent answer");
 }
@@ -507,6 +486,15 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   check("title: prompt allows 12 words",!!call&&call.opts.messages[0].content.includes("maximum 12 words"));
   const row=h.get("SELECT task_title FROM updates WHERE update_id=1");
   check("title: stored from choices content",row.task_title==="Test title");
+}
+
+// 26) No per-option probabilities: raw score kept, button forced.
+{
+  const h=await makeEnv([{answers:{route:{choice:"simple",confidence:0.99}}}],[gpt("Paris.")]);
+  await h.webhook(h.msg(1,"What is the capital of France?"));
+  const sent=h.labelSent();
+  check("confidence: raw fallback forces button",!!sent.body.reply_markup);
+  check("confidence: raw fallback audited",h.get("SELECT confidence FROM router_decisions WHERE original_update_id=1").confidence===0.99);
 }
 
 console.log(failures===0?"ALL HARNESS CHECKS PASSED":failures+" HARNESS CHECKS FAILED");

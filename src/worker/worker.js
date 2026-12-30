@@ -46,7 +46,7 @@ async function ensureSchema(env){
   "CREATE TABLE IF NOT EXISTS router_tasks(original_update_id INTEGER PRIMARY KEY,worker_message_id INTEGER UNIQUE,original_message_id INTEGER,original_text TEXT NOT NULL,thread_id INTEGER,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,escalated_at INTEGER,escalated_update_id INTEGER)",
   "CREATE TABLE IF NOT EXISTS router_decisions(original_update_id INTEGER PRIMARY KEY,thread_id INTEGER,choice TEXT,confidence REAL,outcome TEXT NOT NULL,reason TEXT,decision_attempts INTEGER NOT NULL DEFAULT 0,answer_attempts INTEGER NOT NULL DEFAULT 0,output_shape TEXT,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL)",
   "ALTER TABLE router_decisions ADD COLUMN output_shape TEXT",
-  "ALTER TABLE updates ADD COLUMN router_escalated INTEGER NOT NULL DEFAULT 0"
+  "ALTER TABLE updates ADD COLUMN router_escalated INTEGER NOT NULL DEFAULT 0",
  ];
  for(const s of stmts){try{await env.DB.prepare(s).run();}catch{}}
  schemaReady=true;
@@ -935,13 +935,14 @@ async function aiTranslate(env,text){
 // answer wait stays 30s. After that it escalates silently to the agent and
 // is logged internally only. A failed worker send gets one fallback send
 // without reply parameters before escalating.
- // Feature-flag isolation (experimental feature): with worker_router_enabled
+ // Feature-flag isolation: the router is on by default in the stable release;
+ // with worker_router_enabled
  // off, every router entry point above is inert and behavior is exactly the
  // baseline bot: no model calls, no labels or buttons, no rule intents, no
  // agent: bypass, no reply/button escalation. Only the authenticated
  // worker-memory admin endpoint and stats fields remain, with no effect on
  // bot operation.
-async function routerEnabled(env){return settingFlag(env,"worker_router_enabled");}
+async function routerEnabled(env){return settingFlagDefaultOn(env,"worker_router_enabled");}
 function routerNormalize(text){
  return String(text||"").trim().toLowerCase()
   .replace(/[؟?!.،,؛:：]+$/u,"").replace(/\s+/g," ")
