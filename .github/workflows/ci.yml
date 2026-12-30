@@ -21,6 +21,9 @@ jobs:
         run: |
           python3 -m pip install pytest
           python3 -m pytest tests/ -q
+      - name: Behavioral harnesses
+        run: |
+          for f in tests/*_harness.mjs; do echo "== $f"; node "$f" > /tmp/harness.log 2>&1 || { cat /tmp/harness.log; exit 1; }; tail -1 /tmp/harness.log; done
       - name: Secret scan (patterns)
         run: |
           ! grep -RInE "ghp_[A-Za-z0-9]{20,}|github_pat_|-----BEGIN|bot[0-9]{6,}:[A-Za-z0-9_-]{20,}" --exclude-dir=.git --exclude=ci.yml .

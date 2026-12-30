@@ -1254,6 +1254,9 @@ async function handleWorkerRouter(env,update,msg){
   if(!text||text.length>4000||text.startsWith("/"))return false;
   if(msg.reply_to_message||msg.caption||msg.voice||msg.photo||msg.document||msg.video||msg.audio||msg.animation||msg.video_note||msg.sticker||msg.location||msg.contact||msg.poll)return false;
   await ensureSchema(env);
+  // Telegram webhook retries reuse the update_id: never route twice.
+  const seen=await env.DB.prepare("SELECT update_id FROM updates WHERE update_id=?").bind(update.update_id).first().catch(()=>null);
+  if(seen)return true;
   const threadId=msg.message_thread_id||null;
   const intent=routerRuleIntent(text);
   let answer=null,confidence=1,page=null,forceButton=false;

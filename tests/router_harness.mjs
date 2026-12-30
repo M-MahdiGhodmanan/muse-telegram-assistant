@@ -22,6 +22,7 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   let failSends=opts.failSends||0;
   const db=new DatabaseSync(":memory:");
   db.exec(SCHEMA);
+  if(opts.oldAuditTable)db.exec("CREATE TABLE router_decisions(original_update_id INTEGER PRIMARY KEY,thread_id INTEGER,choice TEXT,confidence REAL,outcome TEXT NOT NULL,reason TEXT,decision_attempts INTEGER NOT NULL DEFAULT 0,answer_attempts INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL)");
   if(routerOn)db.prepare("INSERT INTO settings(key,value) VALUES(?,?)").run("worker_router_enabled","1");
   const sent=[],queue=[],aiCalls=[];
   let mid=1000;
@@ -406,6 +407,93 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   const sent=h.labelSent();
   check("confidence: raw fallback forces button",!!sent.body.reply_markup);
   check("confidence: raw fallback audited",h.get("SELECT confidence FROM router_decisions WHERE original_update_id=1").confidence===0.99);
+}
+
+// 18) Button threshold boundary and button language.
+{
+  const h=await makeEnv([clef("simple",0.85),clef("simple",0.86),clef("simple",0.5)],
+    [gpt("A."),gpt("B."),gpt("پاسخ فارسی.")]);
+  await h.webhook(h.msg(1,"First question"));
+  await h.webhook(h.msg(2,"Second question"));
+  await h.webhook(h.msg(3,"پایتخت فرانسه کجاست؟"));
+  const labels=h.sent.filter(s=>s.method==="sendMessage"&&String(s.body.text||"").includes("worker generated"));
+  check("button: 0.85 shows button",!!labels[0].body.reply_markup);
+  check("button: 0.86 hides button",!labels[1].body.reply_markup);
+  check("button: Persian answer gets Persian button",labels[2].body.reply_markup?.inline_keyboard?.[0]?.[0]?.text==="پاسخ ایجنت");
+  check("button: English answer gets English button",labels[0].body.reply_markup?.inline_keyboard?.[0]?.[0]?.text==="Agent answer");
+}
+
+// 19) Duplicate webhook delivery answers once; thread id is preserved.
+{
+  const h=await makeEnv([clef("simple",0.9)],[gpt("Paris.")]);
+  h.db.prepare("INSERT INTO settings(key,value) VALUES('parallel_enabled','1')").run();
+  await h.webhook(h.msg(1,"What is the capital of France?",{message_thread_id:77}));
+  await h.webhook(h.msg(1,"What is the capital of France?",{message_thread_id:77}));
+  const labels=h.sent.filter(s=>s.method==="sendMessage"&&String(s.body.text||"").includes("worker generated"));
+  check("dedupe: one worker answer",labels.length===1&&h.clefCalls().length===1);
+  check("thread: answer stays in thread",labels[0].body.message_thread_id===77);
+  check("dedupe: one audit row",h.all("SELECT * FROM router_decisions").length===1);
+}
+
+// 20) Quota error from the answer model: no light retry, latch, one notice.
+{
+  const err=new Error("Too Many Requests");err.status=429;
+  const h=await makeEnv([clef("simple",0.9)],[err]);
+  await h.webhook(h.msg(1,"What is the capital of France?"));
+  const audit=h.get("SELECT * FROM router_decisions WHERE original_update_id=1");
+  check("quota-answer: escalates, attempts 1,1",audit.reason==="quota_exhausted"&&audit.decision_attempts===1&&audit.answer_attempts===1&&h.gptCalls().length===1);
+  check("quota-answer: one notice task",h.all("SELECT * FROM updates WHERE summary='Workers AI quota exhausted'").length===1);
+  await h.webhook(h.msg(2,"agent: do it directly"));
+  check("quota-answer: bypass still reaches agent while latched",h.tasks().some(t=>JSON.parse(t.payload).message?.text==="do it directly"));
+}
+
+// 21) Old audit table without output_shape migrates in place.
+{
+  const h=await makeEnv([clef("simple",0.9)],
+    [{choices:[{message:{content:"",reasoning_content:"x"},finish_reason:"length"}]},
+     {choices:[{message:{content:"",reasoning_content:"y"},finish_reason:"length"}]}],
+    true,{oldAuditTable:true});
+  await h.webhook(h.msg(1,"What is the capital of France?"));
+  const audit=h.get("SELECT * FROM router_decisions WHERE original_update_id=1");
+  check("migration: output_shape column added and filled",!!audit&&JSON.parse(audit.output_shape||"{}").finish_reason==="length");
+}
+
+// 22) Answer hygiene: HTML escaped, length capped, prompt text truncated.
+{
+  const h=await makeEnv([clef("simple",0.9)],[gpt("<b>bold</b> "+"x".repeat(4000))]);
+  await h.webhook(h.msg(1,"q".repeat(3900)));
+  const sent=h.labelSent();
+  check("hygiene: answer HTML escaped",sent.body.text.includes("&lt;b&gt;")&&!sent.body.text.includes("<b>bold</b>"));
+  check("hygiene: answer length capped",sent.body.text.length<=3100);
+  check("hygiene: prompt message truncated",h.gptCalls()[0].opts.messages[1].content.length<4600&&h.clefCalls()[0].opts.state.length<5400);
+}
+
+// 23) Audit completeness invariant across a mixed workflow, and no owner
+//     message text anywhere in the audit table.
+{
+  const h=await makeEnv(
+    [clef("simple",0.9),clef("agent",0.9),clef("ambiguous",0.6)],
+    [gpt("Paris."),gpt("It depends.")]);
+  await h.webhook(h.msg(1,"What is the capital of France?"));
+  await h.webhook(h.msg(2,"Check my secret mailbox"));
+  await h.webhook(h.msg(3,"What is the best language?"));
+  await h.webhook(h.msg(4,"status"));
+  const rows=h.all("SELECT * FROM router_decisions ORDER BY original_update_id");
+  check("audit: one row per routed message",rows.length===4);
+  check("audit: outcomes match workflow",rows[0].outcome==="worker_answer"&&rows[1].reason==="agent_choice"&&rows[2].outcome==="worker_answer"&&rows[3].choice==="rule");
+  check("audit: no owner text stored",!JSON.stringify(rows).includes("secret mailbox")&&!JSON.stringify(rows).includes("capital of France"));
+}
+
+// 24) Soak: fifty simple messages all worker-answered on first attempt.
+{
+  const clefs=Array.from({length:50},()=>clef("simple",0.9));
+  const gpts=Array.from({length:50},(_,i)=>gpt("Answer "+i+"."));
+  const h=await makeEnv(clefs,gpts);
+  for(let i=1;i<=50;i++)await h.webhook(h.msg(i,"Simple question number "+i));
+  const labels=h.sent.filter(s=>s.method==="sendMessage"&&String(s.body.text||"").includes("worker generated"));
+  const rows=h.all("SELECT * FROM router_decisions WHERE outcome='worker_answer' AND answer_attempts=1");
+  check("soak: 50/50 worker answers first attempt",labels.length===50&&rows.length===50&&h.tasks().length===0);
+  check("soak: every answer call low reasoning, cap 2048",h.gptCalls().every(c=>c.opts.reasoning_effort==="low"&&c.opts.max_tokens===2048));
 }
 
 console.log(failures===0?"ALL HARNESS CHECKS PASSED":failures+" HARNESS CHECKS FAILED");
