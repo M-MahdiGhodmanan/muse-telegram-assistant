@@ -18,7 +18,8 @@ CREATE TABLE controls (update_id INTEGER PRIMARY KEY,action TEXT NOT NULL,create
 `;
 const clef=(choice,confidence)=>({answers:{route:{choice,confidence,probabilities:{simple:0.1,ambiguous:0.1,agent:0.1,[choice]:confidence}}}});
 const gpt=text=>({choices:[{message:{content:text}}]});
-async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true){
+async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
+  let failSends=opts.failSends||0;
   const db=new DatabaseSync(":memory:");
   db.exec(SCHEMA);
   if(routerOn)db.prepare("INSERT INTO settings(key,value) VALUES(?,?)").run("worker_router_enabled","1");
@@ -30,6 +31,7 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true){
     const rec={method,body};
     sent.push(rec);
     let result=true;
+    if(method==="sendMessage"&&failSends>0){failSends--;return {ok:true,json:async()=>({ok:false,description:"Bad Request: message to be replied not found"})}; }
     if(method==="sendMessage"){result={message_id:++mid};rec.message_id=mid;}
     if(method==="getMe")result={id:0,has_topics_enabled:false};
     return {ok:true,json:async()=>({ok:true,result})};
@@ -100,9 +102,13 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true){
   check("high: no button",!!sent&&!sent.body.reply_markup);
   check("high: label only under answer",!!sent&&sent.body.text==="پاسخ نمونه ورکر\n\n<i>worker generated · 92%</i>");
   check("high: clef state has routing guidance",h.clefCalls()[0].opts.state.includes("Fictional routing note"));
+  check("high: clef state has no recent messages",!h.clefCalls()[0].opts.state.includes("recent-")&&!h.clefCalls()[0].opts.state.includes("Recent messages"));
   check("high: gpt system has identity",h.gptCalls()[0].opts.messages[0].content.includes("Fictional Assistant"));
   const gptUser=h.gptCalls()[0].opts.messages[1].content;
-  check("high: exactly 5 recent",gptUser.includes("recent-7")&&gptUser.includes("recent-3")&&!gptUser.includes("recent-2")&&!gptUser.includes("recent-1"));
+  check("high: answer keeps exactly 5 recent",gptUser.includes("recent-7")&&gptUser.includes("recent-3")&&!gptUser.includes("recent-2")&&!gptUser.includes("recent-1"));
+  const audit=h.get("SELECT * FROM router_decisions WHERE original_update_id=1");
+  check("high: audit worker_answer simple",!!audit&&audit.choice==="simple"&&Math.abs(audit.confidence-0.92)<1e-9&&audit.outcome==="worker_answer"&&audit.reason==="simple"&&audit.decision_attempts===1&&audit.answer_attempts===1);
+  check("high: audit stores no message text",!!audit&&!JSON.stringify(audit).includes("پایتخت ژاپن")&&Math.abs((audit.expires_at-audit.created_at)-7*86400000)<5000);
   const rt=h.get("SELECT * FROM router_tasks WHERE original_update_id=1");
   check("high: stored 7 days",!!rt&&Math.abs((rt.expires_at-rt.created_at)-7*86400000)<5000);
   const workerMid=sent.message_id;
@@ -131,14 +137,19 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true){
   check("mid: duplicate click ignored",h.tasks().length===1);
 }
 
-// 3) Low confidence and agent choice escalate; answer model not called.
+// 3) The model choice is the escalation criterion: low-confidence simple
+//    still gets a worker answer (confidence only controls the button);
+//    only the agent choice escalates.
 {
-  const h=await makeEnv([clef("simple",0.5),clef("agent",0.95)],[]);
+  const h=await makeEnv([clef("simple",0.5),clef("agent",0.95)],[gpt("A tentative answer.")]);
   await h.webhook(h.msg(1,"An obscure question"));
   await h.webhook(h.msg(2,"Check my email"));
-  check("low/agent: both escalate",h.tasks().length===2);
-  check("low/agent: gpt never called",h.gptCalls().length===0);
-  check("low/agent: no worker label",!h.labelSent());
+  const sent=h.labelSent();
+  check("low: worker answers with 50% label and button",!!sent&&sent.body.text.includes("worker generated · 50%")&&sent.body.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data==="routeragent:1");
+  check("agent: only agent choice escalates",h.tasks().length===1&&JSON.parse(h.tasks()[0].payload).message.text==="Check my email");
+  const a1=h.get("SELECT * FROM router_decisions WHERE original_update_id=1");
+  const a2=h.get("SELECT * FROM router_decisions WHERE original_update_id=2");
+  check("low/agent: audit outcomes",a1.outcome==="worker_answer"&&a1.choice==="simple"&&a2.outcome==="escalated"&&a2.reason==="agent_choice"&&a2.choice==="agent");
 }
 
 // 4) Probabilities-only Clef output is parsed.
@@ -149,14 +160,31 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true){
   check("probs: label 88% no button",!!sent&&sent.body.text.includes("worker generated · 88%")&&!sent.body.reply_markup);
 }
 
-// 5) Model failures escalate silently.
+// 5) Model failures: one retry on transient error / invalid output (both
+//    models), never on timeout; then silent escalation with an audit reason.
 {
-  const h=await makeEnv([new Error("clef down"),clef("simple",0.9),{answers:{route:{choice:"simple"}}}],[{response:"wrong shape"}]);
+  const invalid={answers:{route:{choice:"simple"}}};
+  const h=await makeEnv(
+    [new Error("clef down"),clef("simple",0.9),invalid,invalid,clef("simple",0.9),new Error("clef_timeout"),clef("simple",0.95)],
+    [gpt("Recovered answer."),{response:"wrong shape"},{response:"wrong shape"},gpt("After timeout.")]
+  );
   await h.webhook(h.msg(1,"First simple question"));
   await h.webhook(h.msg(2,"Second simple question"));
   await h.webhook(h.msg(3,"Third simple question"));
-  check("errors: all escalate to agent",h.tasks().length===3);
-  check("errors: no worker label shown",!h.labelSent());
+  await h.webhook(h.msg(4,"Fourth simple question"));
+  await h.webhook(h.msg(5,"Fifth simple question"));
+  const labels=h.sent.filter(s=>s.method==="sendMessage"&&String(s.body.text||"").includes("worker generated"));
+  check("errors: retry recovers, rest escalate",h.tasks().length===3&&labels.length===2);
+  const a1=h.get("SELECT * FROM router_decisions WHERE original_update_id=1");
+  const a2=h.get("SELECT * FROM router_decisions WHERE original_update_id=2");
+  const a3=h.get("SELECT * FROM router_decisions WHERE original_update_id=3");
+  const a4=h.get("SELECT * FROM router_decisions WHERE original_update_id=4");
+  check("errors: decision retry audited",a1.outcome==="worker_answer"&&a1.decision_attempts===2);
+  check("errors: invalid decision retried once then escalates",a2.outcome==="escalated"&&a2.reason==="clef_confidence_invalid"&&a2.decision_attempts===2);
+  check("errors: invalid answer retried once then escalates",a3.outcome==="escalated"&&a3.reason==="answer_output_invalid"&&a3.answer_attempts===2&&a3.choice==="simple");
+  const lightCall=h.gptCalls()[2];
+  check("errors: answer retry is light",lightCall.opts.max_tokens===512&&!lightCall.opts.messages[1].content.includes("<recent_messages>"));
+  check("errors: timeout never retried",a4.outcome==="escalated"&&a4.reason==="clef_timeout"&&a4.decision_attempts===1);
 }
 
 // 6) Hard guard: sensitive, live, and credential requests never reach models.
@@ -167,6 +195,7 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true){
   await h.webhook(h.msg(3,"What is my password for the bank?"));
   check("guard: all escalate",h.tasks().length===3);
   check("guard: no model calls",h.clefCalls().length===0&&h.gptCalls().length===0);
+  check("guard: audit rows attribute escalation",h.all("SELECT * FROM router_decisions WHERE reason='hard_guard' AND outcome='escalated'").length===3);
 }
 
 // 7) Rule intents without models; cancel rule.
@@ -178,6 +207,7 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true){
   check("rule: no model calls",h.aiCalls.length===0);
   await h.webhook(h.msg(2,"لغو کن"));
   check("rule: cancel handled without task",h.tasks().length===0);
+  check("rule: audit rows recorded",h.all("SELECT * FROM router_decisions WHERE choice='rule' AND outcome='worker_answer'").length===2);
 }
 
 // 8) Bypass prefixes go straight to the agent, prefix stripped.
@@ -279,6 +309,42 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true){
   await h.webhook(h.msg(2,"status"));
   check("default-off: plain tasks, no router",h.tasks().length===2&&!h.labelSent());
   check("default-off: no router model calls",h.clefCalls().length===0&&h.gptCalls().length===0);
+  const auditTable=h.get("SELECT name FROM sqlite_master WHERE type='table' AND name='router_decisions'");
+  check("default-off: no audit rows",!auditTable||h.all("SELECT * FROM router_decisions").length===0);
+}
+
+// 15) Answer timeout gets one light retry; send failure gets one fallback
+//     send without reply parameters; both sends failing escalates.
+{
+  const h=await makeEnv([clef("simple",0.96)],[new Error("answer_model_timeout"),gpt("Paris.")]);
+  await h.muse("/muse/worker-memory",{action:"set",category:"identity",key:"name",value:"Fictional "+"x".repeat(1500)});
+  for(let i=1;i<=3;i++)h.db.prepare("INSERT INTO bot_messages(message_id,role,text,created_at) VALUES(?,?,?,?)").run(i,"owner","recent-"+i,Date.now());
+  await h.webhook(h.msg(1,"What is the capital of France?"));
+  const sent=h.labelSent();
+  check("timeout: light retry answers",!!sent&&sent.body.text.includes("Paris.")&&h.tasks().length===0);
+  const light=h.gptCalls()[1];
+  check("timeout: light prompt has no recent, half tokens, truncated memory",!!light&&light.opts.max_tokens===512&&!light.opts.messages[1].content.includes("recent-")&&light.opts.messages[0].content.length<2500);
+  const audit=h.get("SELECT * FROM router_decisions WHERE original_update_id=1");
+  check("timeout: audit attempts",audit.outcome==="worker_answer"&&audit.answer_attempts===2);
+}
+{
+  const h=await makeEnv([clef("simple",0.9)],[gpt("Paris.")],true,{failSends:1});
+  await h.webhook(h.msg(1,"What is the capital of France?"));
+  const sends=h.sent.filter(s=>s.method==="sendMessage");
+  check("send: fallback without reply parameters delivers",sends.length===2&&!!sends[0].body.reply_parameters&&!sends[1].body.reply_parameters&&h.tasks().length===0);
+  check("send: fallback audit worker_answer",h.get("SELECT * FROM router_decisions WHERE original_update_id=1").outcome==="worker_answer");
+}
+{
+  const h=await makeEnv([],[],true,{failSends:1});
+  await h.webhook(h.msg(1,"status"));
+  const sends=h.sent.filter(s=>s.method==="sendMessage"&&String(s.body.text||"").includes("worker generated"));
+  check("send: rule page fallback delivers",sends.length===2&&!sends[1].body.reply_parameters&&h.tasks().length===0);
+}
+{
+  const h=await makeEnv([clef("simple",0.9)],[gpt("Paris.")],true,{failSends:2});
+  await h.webhook(h.msg(1,"What is the capital of France?"));
+  const audit=h.get("SELECT * FROM router_decisions WHERE original_update_id=1");
+  check("send: both sends failing escalates",h.tasks().length===1&&audit.outcome==="escalated"&&audit.reason==="send_failed");
 }
 
 console.log(failures===0?"ALL HARNESS CHECKS PASSED":failures+" HARNESS CHECKS FAILED");

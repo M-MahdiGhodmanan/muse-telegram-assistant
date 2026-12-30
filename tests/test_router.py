@@ -13,12 +13,46 @@ def test_clef_decides_gpt_writes():
     for route in ("simple:", "ambiguous:", "agent:"):
         assert route in js
 
-def test_confidence_tiers_and_label():
+def test_choice_is_escalation_criterion_confidence_controls_button():
     js = read("src/worker/worker.js")
-    assert 'decision.choice==="agent"||decision.confidence<0.6' in js
+    # Only the agent choice escalates; no confidence floor remains.
+    assert 'if(decision.choice==="agent"){' in js
+    assert "decision.confidence<0.6" not in js
     assert "confidence<=0.85" in js
     assert "worker generated · " in js
     assert "routeragent:" in js
+
+def test_decision_has_no_recent_context_answer_keeps_it():
+    src = read("src/worker/build_worker.py")
+    decide = src[src.index("async function routerDecide"):src.index("function routerParseAnswerOutput")]
+    assert "routerRecentContext" not in decide
+    assert "Recent messages" not in decide
+    answer = src[src.index("async function routerWriteAnswer"):src.index("async function escalateRouterTask")]
+    assert "routerRecentContext(env,threadId)" in answer
+
+def test_router_decision_audit_and_retry():
+    js = read("src/worker/worker.js")
+    assert "CREATE TABLE IF NOT EXISTS router_decisions" in js
+    assert "DELETE FROM router_decisions WHERE expires_at<?" in js
+    for reason in ("agent_choice", "hard_guard", "ai_disabled",
+                   "send_failed", "clef_timeout", "answer_model_timeout"):
+        assert reason in js
+    # Audit stores decision metadata only, never the owner message text.
+    audit = js[js.index("async function routerAudit"):js.index("function routerParseClefOutput")]
+    assert "original_text" not in audit
+    assert "now+7*86400000" in audit
+    # Decision model: one retry on transient errors; its timeout never retries.
+    retry = js[js.index("async function routerCallWithRetry"):js.index("function routerErrorReason")]
+    assert "attempts>=2" in retry
+    assert '"clef_timeout"' in retry
+    # Answer model: 15s full attempt, then one 15s light attempt on any
+    # failure including timeout; worst answer wait stays 30s.
+    answer = js[js.index("async function routerWriteAnswer"):js.index("async function escalateRouterTask")]
+    assert '}),15000,"answer_model_timeout")' in answer
+    assert "max_tokens:light?512:1024" in answer
+    assert "routerWriteAnswer(env,text,threadId,memory,true)" in answer
+    # A failed worker send gets one fallback without reply parameters.
+    assert "delete fallbackOpts.reply_parameters" in js
 
 def test_router_flag_default_off_and_isolation_gates():
     src = read("src/worker/build_worker.py")

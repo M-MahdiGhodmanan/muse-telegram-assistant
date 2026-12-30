@@ -45,13 +45,26 @@ Worker itself, with as much autonomy as the request allows:
    there is only a small `worker generated · NN%` label and, in the middle
    band, an agent button.
 
-Confidence mapping: `agent` always escalates; below 0.6 always escalates and
-no worker answer is shown; 0.6–0.85 answers with an agent button; above
-0.85 answers without a button. Hard boundaries always go to the agent:
+The model choice is the escalation criterion: `simple` and `ambiguous`
+always get a worker answer, and only `agent` escalates. Confidence controls
+only the agent button: up to 0.85 answers with a button, above 0.85 without.
+Recent chat messages never enter the routing decision, so the same message
+routes the same way regardless of chat history; they remain context for the
+answer model only. Every router outcome is audit-logged in the
+`router_decisions` table (choice, confidence, outcome, escalation or error
+reason, and attempt counts — never the owner message text) with 7-day
+retention, so any escalation can be attributed to the agent choice, the
+hard guard, or a model failure. Hard boundaries always go to the agent:
 tools, files, the agent's private memory, account actions, complex
 scheduling, live information, and sensitive topics (medical, legal,
-financial, security). Any model error, timeout, or invalid output escalates
-silently. There is no internal router budget; only Cloudflare limits apply.
+financial, security). The decision model retries once on a transient error or invalid output
+(its timeout is never retried). The answer model gets 15 seconds per
+attempt: if the first attempt fails for any reason, including timeout,
+one light retry follows with no recent-message context, truncated worker
+memory, and half the token cap, so the worst answer wait stays 30
+seconds. After that it escalates silently. A failed worker send gets one
+fallback send without reply parameters before escalating. There
+is no internal router budget; only Cloudflare limits apply.
 Only text goes through the router; voice, photos, and files go straight to
 the agent. Messages starting with `agent:`, the Persian equivalent, or
 `new task:` bypass the worker. Replying to a worker answer with an explicit
