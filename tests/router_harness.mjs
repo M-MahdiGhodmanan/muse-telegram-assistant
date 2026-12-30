@@ -18,9 +18,10 @@ CREATE TABLE controls (update_id INTEGER PRIMARY KEY,action TEXT NOT NULL,create
 `;
 const clef=(choice,confidence)=>({answers:{route:{choice,confidence,probabilities:{simple:0.1,ambiguous:0.1,agent:0.1,[choice]:confidence}}}});
 const gpt=text=>({choices:[{message:{content:text}}]});
-async function makeEnv(clefQueue=[],gptQueue=[]){
+async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true){
   const db=new DatabaseSync(":memory:");
   db.exec(SCHEMA);
+  if(routerOn)db.prepare("INSERT INTO settings(key,value) VALUES(?,?)").run("worker_router_enabled","1");
   const sent=[],queue=[],aiCalls=[];
   let mid=1000;
   globalThis.fetch=async(url,opts={})=>{
@@ -269,6 +270,15 @@ async function makeEnv(clefQueue=[],gptQueue=[]){
   check("six: three worker answers plus middle band",labels.length===4);
   check("six: dollar and email escalate",h.tasks().length===2);
   check("six: best language has button",labels[3].body.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data==="routeragent:6");
+}
+
+// 14) Default OFF: a fresh bot with no flag setting follows baseline flow.
+{
+  const h=await makeEnv([],[],false);
+  await h.webhook(h.msg(1,"What is the capital of France?"));
+  await h.webhook(h.msg(2,"status"));
+  check("default-off: plain tasks, no router",h.tasks().length===2&&!h.labelSent());
+  check("default-off: no router model calls",h.clefCalls().length===0&&h.gptCalls().length===0);
 }
 
 console.log(failures===0?"ALL HARNESS CHECKS PASSED":failures+" HARNESS CHECKS FAILED");

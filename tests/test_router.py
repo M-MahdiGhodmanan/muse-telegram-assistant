@@ -20,9 +20,9 @@ def test_confidence_tiers_and_label():
     assert "worker generated · " in js
     assert "routeragent:" in js
 
-def test_router_flag_default_on_and_isolation_gates():
+def test_router_flag_default_off_and_isolation_gates():
     src = read("src/worker/build_worker.py")
-    assert 'settingFlagDefaultOn(env,"worker_router_enabled")' in src
+    assert 'settingFlag(env,"worker_router_enabled")' in src
     # Every router entry point is gated so flag off restores baseline.
     assert "if(!await routerEnabled(env))return false;" in src
     assert "routerAgent&&await routerEnabled(env)" in src
@@ -66,4 +66,5 @@ def test_docs_describe_experimental_flag_and_checklist():
     assert "experimental feature flag" in features
     assert "exact baseline behavior" in features
     assert "Live test checklist (6 questions)" in features
-    assert "merge-time default" in features
+    assert "default OFF" in features
+    assert "router-flag on" in features

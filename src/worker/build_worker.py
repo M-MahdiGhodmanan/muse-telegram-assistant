@@ -660,7 +660,7 @@ async function aiTranslate(env,text){
  }
  return {text:parts.join("\n"),toFa};
 }
-// ---- Worker-AI router (default ON; worker_router_enabled is a kill switch)
+// ---- Worker-AI router (experimental, default OFF; enable with router-flag on)
 // Plain owner text that would otherwise become a task is handled in layers:
 // 1) deterministic rule intents answered from existing page builders;
 // 2) Clef 2 alone decides simple / ambiguous / agent and is the sole source
@@ -684,7 +684,7 @@ async function aiTranslate(env,text){
  // agent: bypass, no reply/button escalation. Only the authenticated
  // worker-memory admin endpoint and stats fields remain, with no effect on
  // bot operation.
-async function routerEnabled(env){return settingFlagDefaultOn(env,"worker_router_enabled");}
+async function routerEnabled(env){return settingFlag(env,"worker_router_enabled");}
 function routerNormalize(text){
  return String(text||"").trim().toLowerCase()
   .replace(/[؟?!.،,؛:：]+$/u,"").replace(/\s+/g," ")

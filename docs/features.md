@@ -9,15 +9,15 @@
 | Text dashboard + private miniapp | on | yes | self-counted Cloudflare usage estimate; no current-time announcements |
 | Widgets | OFF | experimental | code retained; Telegram production rejected widget sends at last test |
 | Parallel thread sessions | OFF | experimental | code retained behind parallel_enabled; single-session is the supported default |
-| Worker-AI router | ON (experimental) | experimental | Clef 2 routing + GPT-OSS 120B answers behind worker_router_enabled; flag off restores exact baseline behavior; see below |
+| Worker-AI router | OFF (experimental) | experimental | Clef 2 routing + GPT-OSS 120B answers behind worker_router_enabled; flag off restores exact baseline behavior; see below |
 | Skill (skill/SKILL.md) | n/a | yes | single-session build guide; intentionally excludes miniapp/parallel implementation |
 
-## Worker-AI router (experimental feature flag, default ON)
+## Worker-AI router (experimental feature flag, default OFF)
 
 This feature sits behind the `worker_router_enabled` feature flag so it can
-merge as experimental without risking normal bot operation. It is on by
-default on this branch; the merge-time default is an explicit decision to
-revisit before merging to main. Turning the flag off
+merge as experimental without risking normal bot operation. It is off by
+default; enable it explicitly with
+`python3 src/client/client.py router-flag on`. Turning the flag off
 (`python3 src/client/client.py router-flag off`) fully isolates the feature
 and restores exact baseline behavior: no router model calls, no
 `worker generated` labels or agent buttons, no rule intents, no `agent:`
