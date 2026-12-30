@@ -7,6 +7,7 @@
 | Reply commands "post to channel" / "save" / "copy" | on | yes | no glass buttons under replies |
 | Reminders, scheduled channel posts, checklists | on | yes | cron every minute; channel post needs admin + confirmation |
 | Text dashboard + private miniapp | on | yes | self-counted Cloudflare usage estimate; no current-time announcements |
+| Bilingual menu/dashboard UI (Persian/English) | English default | yes | language toggle in the dashboard mini app and home menu; choice persists in D1 settings (`ui_language`); Persian renders right-to-left in the mini app |
 | Widgets | OFF | experimental | code retained; Telegram production rejected widget sends at last test |
 | Parallel thread sessions | OFF | experimental | code retained behind parallel_enabled; single-session is the supported default |
 | Worker-AI router | OFF (experimental) | experimental | Clef 2 routing + GPT-OSS 120B answers behind worker_router_enabled; flag off restores exact baseline behavior; see below |

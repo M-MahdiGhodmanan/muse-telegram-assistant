@@ -27,7 +27,7 @@ def test_router_flag_default_off_and_isolation_gates():
     assert "if(!await routerEnabled(env))return false;" in src
     assert "routerAgent&&await routerEnabled(env)" in src
     assert "routerOn?routerBypassMatch(rawText):null" in src
-    assert "helpText(await routerEnabled(env))" in src
+    assert "helpText(await routerEnabled(env),lang)" in src
     assert '"/muse/router-flag":"worker_router_enabled"' in src
     assert "router-flag" in read("src/client/client.py")
 

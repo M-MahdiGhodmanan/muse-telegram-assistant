@@ -83,8 +83,10 @@ if kind=='task' and item.get('status_message_id'):
         pending=sorted([f for f in os.listdir(os.path.join(QUEUE,'pending')) if f.endswith('.json') and f[:-5].isdigit()],key=lambda f:int(f[:-5]))
         same_processing=[f for f in processing if session_of(os.path.join(QUEUE,'processing',f))==my_session]
         ahead=sum(1 for f in pending if int(f[:-5])<item['update_id'] and session_of(os.path.join(QUEUE,'pending',f))==my_session)
-        # Stage detail shown in the owner's status notification.
-        detail='Queued in this thread, waiting for the previous task to finish' if same_processing else ('Queued in this thread; '+str(ahead)+' task(s) ahead' if ahead else 'Reached the Muse queue; Muse is waking up')
+        # Stage detail shown in the owner's status notification. Stored
+        # without the ahead count: displays recompute it live, so a
+        # number baked in here would go stale as the queue drains.
+        detail='Queued in this thread, waiting for the previous task to finish' if (same_processing or ahead) else 'Reached the Muse queue; Muse is waking up'
         client.muse('/muse/stage',body={'update_id':item['update_id'],'current':4,'detail':detail})
     except Exception:
         pass

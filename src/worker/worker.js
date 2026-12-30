@@ -69,6 +69,147 @@ const setSetting=(env,key,value)=>env.DB.prepare("INSERT OR REPLACE INTO setting
 async function settingFlagDefaultOn(env,key){try{const r=await getSetting(env,key);return !r||r.value!=="0";}catch{return true;}}
 async function parallelEnabled(env){return settingFlag(env,"parallel_enabled");}
 async function steerEnabled(env){return settingFlagDefaultOn(env,"steer_enabled");}
+// Bilingual menu/dashboard UI (bug fix): Persian/English with a language
+// toggle in the dashboard mini app (and the home menu). The choice persists
+// in the D1 settings table as ui_language; the template default is English.
+// Every menu/dashboard string has fa + en variants below; Persian renders
+// right-to-left in the mini app and widget. Task content, titles, topic
+// names, and processor stage details are user/agent text and stay as-is.
+const UI_STRINGS={
+en:{
+ cancel_task:"🛑 Cancel task",hide_details:"🔽 Hide details",details:"ℹ️ Details",
+ task_cancelled:"🛑 <b>Task cancelled</b>",task_progress:"🧭 <b>Task progress</b>",
+ now:"now",task_status:"🧭 <b>Task status</b>",step_of:"step {a} of {b}",
+ pipeline:["Message received in Telegram","Validated and stored securely in Cloudflare","Transferred to the Muse queue","Muse wakes up and picks up the task","Doing the task","Sending the result"],
+ bot_status:"🤖 <b>Bot status</b>",connection:"🟢 <b>Connection:</b> active and ready for messages",
+ waiting_queue:"📥 <b>Waiting in queue:</b> {n}",in_progress:"⚙️ <b>In progress:</b> {n}",
+ open_tasks:"🧾 <b>Open tasks:</b> {n}",done_today:"✅ <b>Done today:</b> {n}",
+ destination_channel:"📣 <b>Destination channel:</b> {v}",not_set_yet:"not set yet",not_set:"Not set",
+ task_queue:"🧾 <b>Task queue</b>",queue_empty:"🕊️ The queue is empty; no open or stuck tasks.",
+ last_completed:"✅ <b>Last completed task:</b> {v}",unnamed_thread:"Unnamed thread",general_chat:"General chat",
+ in_progress_plain:"⚙️ In progress",in_queue_plain:"📥 In queue",new_task:"New task",telegram_task:"Telegram task",
+ just_now:"just now",min_in_queue:"{n} min in queue",
+ channel_title:"📣 <b>Destination channel</b>",
+ channel_set_body:"Send the post instruction here and I will publish it.",
+ channel_unset_body:"Not set yet.\n\nSend the channel username or link and make the bot a channel admin with permission to post messages.",
+ hello:"👋 <b>Hello! I am Muse</b>",
+ home_body:"Send me your message and I will handle it right here; I will also show you the steps live. ✨\n\nUse the buttons below to see the bot status and task queue.",
+ reminders_title:"⏰ <b>Reminders and scheduling</b>",
+ reminders_empty:"Nothing is scheduled.\n\nSay e.g. \"remind me tomorrow at 9 to exercise\" or \"publish this post to the channel at 20:00\" and I will set it up here.",
+ reminders_footer:"To edit, tell me the new time or text; to cancel, use the button below.",
+ topics_title:"🗂 <b>Private topics</b>",
+ topics_off:"Threads and parallel sessions are currently off, and the bot works in a single chat.\nTheir code is not deleted; turning the flag on brings them back.",
+ topics_setup:"Not enabled yet.\n\nEnabling them needs one manual step in BotFather:\n1. Open the @BotFather mini app (search: botfather, Open button).\n\n2. My bots → your bot → Bot Settings → Threads Settings\n\n3. Turn on Threaded Mode (if it asks for Stars, tell me before paying).\n\n4. Then tap /topics here so the four topics \"Daily tasks, Channel, Free resources, Health\" are created automatically.",
+ topics_footer:"Each topic is a separate conversation with its own history; replies arrive in the same topic you sent the message in.",
+ checklists_title:"✅ <b>Checklists</b>",
+ checklists_empty:"You do not have any checklists yet.\n\nSay \"checklist create: title | first item, second item\" and I will create it.",
+ checklists_footer:"To create a new one, say \"checklist create: title | items\", or tap a checklist to open it and tick items inside the same message.",
+ done_of:"{a} of {b} done",reset:"↩️ Reset",delete_checklist:"🗑 Delete checklist",
+ back:"⬅️ Back",status_btn:"📊 Status",queue_btn:"🧾 Task queue",channel_btn:"📣 Channel",
+ reminders_btn:"⏰ Reminders",topics_btn:"🗂 Topics",checklists_btn:"✅ Checklists",
+ dashboard_btn:"📊 Dashboard",help_btn:"💡 Help",refresh_dashboard:"🔄 Refresh dashboard",
+ refresh_status:"🔄 Refresh status",view_queue:"🧾 View task queue",refresh_queue:"🔄 Refresh queue",
+ system_status:"📊 System status",cancel_last:"🛑 Cancel last task",refresh_channel:"🔄 Refresh channel",
+ channel_guide:"💡 Channel setup guide",refresh_reminders:"🔄 Refresh reminders",cancel_prefix:"🗑 Cancel: {v}",
+ refresh_topics:"🔄 Refresh topics",refresh_checklists:"🔄 Refresh checklists",bot_status_btn:"📊 Bot status",
+ destination_channel_btn:"📣 Destination channel",language_btn:"🌐 فارسی",
+ help_body:"I chat with you right here in the bot and handle your requests.\n\n✍️ Send text, photos, files, voice messages and videos; you will see the steps live right here.\n📣 For channel posts, first send the channel username or link and make the bot a channel admin.\n⏰ Reminders and scheduled posts: \"remind me tomorrow at 9\"\n✅ Checklists: \"checklist create: title | first item, second item\"\n🎙 Send a voice message and it is transcribed automatically; to summarize or translate any answer, reply to that answer and write \"summarize\" or \"translate\"; \"post to channel\", \"save\" and \"copy\" work the same way.\n🗂 Conversations also live in separate topics.",
+ help_router:"\n⚡ Simple text may be answered by the worker itself (labelled \"worker generated\"); reply to such an answer asking for the agent, or start a message with \"agent:\" to go straight to the full agent.",
+ quick_commands:"<b>Quick commands</b>\n📊 /dashboard — bot dashboard\n📱 /app — dashboard and control mini app\n📊 /status — bot status\n🧾 /queue — task queue\n📣 /channel — channel status\n⏰ /reminders — reminders and scheduling\n🗂 /topics — private topics\n✅ /checklists — checklists\n🛑 /cancel — cancel the latest task\n💡 /help — help",
+ dashboard_title:"📊 <b>Bot dashboard</b>",connection_active:"🟢 Connection is active",
+ in_queue_n:"📥 In queue: {n}",in_progress_n:"⚙️ In progress: {n}",open_tasks_n:"🧾 Open tasks: {n}",
+ done_today_n:"✅ Done today: {n}",active_threads:"🧵 <b>Active threads</b>",no_active_threads:"No active threads",
+ thread_line:"{name}: In progress {a}, in queue {b}",concurrency_cap:"Concurrency cap: {n} threads",
+ usage_limits:"📈 <b>Usage and limits</b>",upcoming_reminders:"⏰ <b>Upcoming reminders</b>",
+ checklists_plain:"✅ <b>Checklists</b>",nothing_scheduled:"Nothing scheduled",no_checklists:"No checklists",
+ members:"👥 {n} members",claude_quota:"🧠 Muse weekly quota: {n}% used",claude_quota_unknown:"🧠 Muse weekly quota: not fetched yet",
+ extra_tokens:"🎟 Extra tokens: {v} left",billion_tokens:"{n} billion tokens",million_tokens:"{n} million tokens",
+ usage_updated:"🕓 Muse usage updated: {v}",min_ago:"{n} min ago",
+ cf_usage:"☁️ Cloudflare usage today",worker_requests:"🔹 Worker requests: {a} of {b}",
+ worker_errors:"🔹 Worker errors: {n}",ai_calls:"🔹 AI calls: {n}",queue_messages:"🔹 Queue messages processed: {n}",
+ app_title:"📊 <b>Dashboard mini app</b>",
+ app_body:"Open the bot dashboard and controls from the button below; the Dashboard button next to the message box is always there too.",
+ open_dashboard:"📊 Open dashboard",app_off:"The mini app is currently off; the text dashboard works with /dashboard.",
+ no_active_task:"🕊️ <b>No active task</b>\n{sep}\nThere is nothing to cancel.",
+ cancellation_recorded:"🛑 <b>Cancellation recorded</b>\n{sep}\nThe latest task will stop at the first safe point.",
+ dashboard_menu_btn:"Dashboard",nothing_changed:"Nothing changed",cancelled_toast:"Cancelled",
+ checklist_not_found:"Checklist not found",deleted_toast:"Deleted",full_text_copy:"Full text sent for copying",
+ summary_title:"📝 <b>Summary</b>",translation_title:"🌐 <b>Translation to {v}</b>",persian:"Persian",english:"English",
+ checklist_format:"✅ <b>Checklist</b>\n{sep}\nCorrect format:\n<code>checklist create: title | first item, second item, third item</code>",
+ late_note:"Late note; turned into the next task in this thread",
+ queued_thread_prev:"Queued in this thread, waiting for the previous task to finish",
+ reached_queue:"Reached the Muse queue; Muse is waking up",
+ queue_ahead:"In queue; {n} task(s) ahead",queue_ahead_thread:"In this thread queue; {n} task(s) ahead",
+},
+fa:{
+ cancel_task:"🛑 لغو تسک",hide_details:"🔽 پنهان‌کردن جزئیات",details:"ℹ️ جزئیات",
+ task_cancelled:"🛑 <b>تسک لغو شد</b>",task_progress:"🧭 <b>پیشرفت تسک</b>",
+ now:"الان",task_status:"🧭 <b>وضعیت تسک</b>",step_of:"مرحله {a} از {b}",
+ pipeline:["پیام در تلگرام دریافت شد","اعتبارسنجی و ذخیره امن در Cloudflare","به صف Muse منتقل شد","Muse بیدار می‌شود و تسک را برمی‌دارد","در حال انجام تسک","ارسال نتیجه"],
+ bot_status:"🤖 <b>وضعیت بات</b>",connection:"🟢 <b>اتصال:</b> فعال و آماده دریافت پیام",
+ waiting_queue:"📥 <b>در صف انتظار:</b> {n}",in_progress:"⚙️ <b>در حال انجام:</b> {n}",
+ open_tasks:"🧾 <b>تسک‌های باز:</b> {n}",done_today:"✅ <b>انجام‌شده امروز:</b> {n}",
+ destination_channel:"📣 <b>کانال مقصد:</b> {v}",not_set_yet:"هنوز تنظیم نشده",not_set:"تنظیم نشده",
+ task_queue:"🧾 <b>صف تسک‌ها</b>",queue_empty:"🕊️ صف خالی است؛ تسک باز یا گیرکرده‌ای نیست.",
+ last_completed:"✅ <b>آخرین تسک انجام‌شده:</b> {v}",unnamed_thread:"موضوع بدون نام",general_chat:"گفت‌وگوی عمومی",
+ in_progress_plain:"⚙️ در حال انجام",in_queue_plain:"📥 در صف",new_task:"تسک تازه",telegram_task:"تسک تلگرام",
+ just_now:"همین حالا",min_in_queue:"{n} دقیقه در صف",
+ channel_title:"📣 <b>کانال مقصد</b>",
+ channel_set_body:"دستور پست را همین‌جا بفرستید تا منتشرش کنم.",
+ channel_unset_body:"هنوز تنظیم نشده است.\n\nنام کاربری یا لینک کانال را بفرستید و بات را با مجوز پست، ادمین کانال کنید.",
+ hello:"👋 <b>سلام! من Muse هستم</b>",
+ home_body:"پیامتان را بفرستید تا همین‌جا انجامش بدهم؛ مراحل را هم زنده نشان می‌دهم. ✨\n\nبا دکمه‌های پایین وضعیت بات و صف تسک‌ها را ببینید.",
+ reminders_title:"⏰ <b>یادآوری‌ها و زمان‌بندی</b>",
+ reminders_empty:"چیزی زمان‌بندی نشده است.\n\nمثلاً بگویید «فردا ساعت ۹ یادم بنداز ورزش کنم» یا «این پست را ساعت ۲۰:۰۰ در کانال منتشر کن» تا همین‌جا تنظیمش کنم.",
+ reminders_footer:"برای ویرایش، زمان یا متن تازه را بگویید؛ برای لغو از دکمه پایین استفاده کنید.",
+ topics_title:"🗂 <b>موضوع‌های خصوصی</b>",
+ topics_off:"موضوع‌ها و نشست‌های موازی فعلاً خاموش‌اند و بات در یک گفت‌وگو کار می‌کند.\nکدشان حذف نشده است؛ با روشن‌کردن پرچم برمی‌گردند.",
+ topics_setup:"هنوز فعال نشده است.\n\nفعال‌سازی یک قدم دستی در BotFather می‌خواهد:\n۱. مینی‌اپ @BotFather را باز کنید (جستجو: botfather، دکمه Open).\n\n۲. My bots ← بات شما ← Bot Settings ← Threads Settings\n\n۳. Threaded Mode را روشن کنید (اگر Stars خواست، پیش از پرداخت به من بگویید).\n\n۴. بعد اینجا /topics را بزنید تا چهار موضوع «کارهای روزانه، کانال، منابع رایگان، سلامت» خودکار ساخته شوند.",
+ topics_footer:"هر موضوع گفت‌وگوی جداگانه‌ای با سابقه خودش است؛ پاسخ‌ها در همان موضوعی می‌رسند که پیام را فرستاده‌اید.",
+ checklists_title:"✅ <b>چک‌لیست‌ها</b>",
+ checklists_empty:"هنوز چک‌لیستی ندارید.\n\nبگویید «checklist create: عنوان | مورد اول، مورد دوم» تا بسازمش.",
+ checklists_footer:"برای ساخت تازه بگویید «checklist create: عنوان | موردها» یا روی یک چک‌لیست بزنید تا باز شود و موردها را در همان پیام تیک بزنید.",
+ done_of:"{a} از {b} انجام شده",reset:"↩️ بازنشانی",delete_checklist:"🗑 حذف چک‌لیست",
+ back:"⬅️ بازگشت",status_btn:"📊 وضعیت",queue_btn:"🧾 صف تسک‌ها",channel_btn:"📣 کانال",
+ reminders_btn:"⏰ یادآوری‌ها",topics_btn:"🗂 موضوع‌ها",checklists_btn:"✅ چک‌لیست‌ها",
+ dashboard_btn:"📊 داشبورد",help_btn:"💡 راهنما",refresh_dashboard:"🔄 تازه‌سازی داشبورد",
+ refresh_status:"🔄 تازه‌سازی وضعیت",view_queue:"🧾 دیدن صف تسک‌ها",refresh_queue:"🔄 تازه‌سازی صف",
+ system_status:"📊 وضعیت سیستم",cancel_last:"🛑 لغو آخرین تسک",refresh_channel:"🔄 تازه‌سازی کانال",
+ channel_guide:"💡 راهنمای تنظیم کانال",refresh_reminders:"🔄 تازه‌سازی یادآوری‌ها",cancel_prefix:"🗑 لغو: {v}",
+ refresh_topics:"🔄 تازه‌سازی موضوع‌ها",refresh_checklists:"🔄 تازه‌سازی چک‌لیست‌ها",bot_status_btn:"📊 وضعیت بات",
+ destination_channel_btn:"📣 کانال مقصد",language_btn:"🌐 English",
+ help_body:"همین‌جا در بات با شما گفت‌وگو می‌کنم و درخواست‌هایتان را انجام می‌دهم.\n\n✍️ متن، عکس، فایل، پیام صوتی و ویدیو بفرستید؛ مراحل را زنده همین‌جا می‌بینید.\n📣 برای پست کانال، اول نام کاربری یا لینک کانال را بفرستید و بات را ادمین کانال کنید.\n⏰ یادآوری و پست زمان‌بندی‌شده: «فردا ساعت ۹ یادم بنداز»\n✅ چک‌لیست: «checklist create: عنوان | مورد اول، مورد دوم»\n🎙 پیام صوتی خودکار به متن تبدیل می‌شود؛ برای خلاصه یا ترجمه هر پاسخ، روی آن پاسخ ریپلای کنید و بنویسید «summarize» یا «translate»؛ «post to channel» و «save» و «copy» هم همین‌طور کار می‌کنند.\n🗂 گفت‌وگوها در موضوع‌های جدا هم زندگی می‌کنند.",
+ help_router:"\n⚡ متن ساده ممکن است خود ورکر پاسخش را بدهد (با برچسب «worker generated»)؛ روی چنین پاسخی ریپلای کنید و ایجنت بخواهید، یا پیام را با «agent:» شروع کنید تا مستقیم به ایجنت کامل برود.",
+ quick_commands:"<b>فرمان‌های سریع</b>\n📊 /dashboard — داشبورد بات\n📱 /app — مینی‌اپ داشبورد و کنترل\n📊 /status — وضعیت بات\n🧾 /queue — صف تسک‌ها\n📣 /channel — وضعیت کانال\n⏰ /reminders — یادآوری و زمان‌بندی\n🗂 /topics — موضوع‌های خصوصی\n✅ /checklists — چک‌لیست‌ها\n🛑 /cancel — لغو آخرین تسک\n💡 /help — راهنما",
+ dashboard_title:"📊 <b>داشبورد بات</b>",connection_active:"🟢 اتصال فعال است",
+ in_queue_n:"📥 در صف: {n}",in_progress_n:"⚙️ در حال انجام: {n}",open_tasks_n:"🧾 تسک‌های باز: {n}",
+ done_today_n:"✅ انجام‌شده امروز: {n}",active_threads:"🧵 <b>موضوع‌های فعال</b>",no_active_threads:"موضوع فعالی نیست",
+ thread_line:"{name}: در حال انجام {a}، در صف {b}",concurrency_cap:"سقف هم‌زمانی: {n} موضوع",
+ usage_limits:"📈 <b>مصرف و سقف‌ها</b>",upcoming_reminders:"⏰ <b>یادآوری‌های پیش رو</b>",
+ checklists_plain:"✅ <b>چک‌لیست‌ها</b>",nothing_scheduled:"چیزی زمان‌بندی نشده",no_checklists:"چک‌لیستی نیست",
+ members:"👥 {n} عضو",claude_quota:"🧠 سهمیه هفتگی Muse: {n}٪ مصرف شده",claude_quota_unknown:"🧠 سهمیه هفتگی Muse: هنوز گرفته نشده",
+ extra_tokens:"🎟 توکن اضافه: {v} مانده",billion_tokens:"{n} میلیارد توکن",million_tokens:"{n} میلیون توکن",
+ usage_updated:"🕓 مصرف Muse به‌روز شد: {v}",min_ago:"{n} دقیقه پیش",
+ cf_usage:"☁️ مصرف Cloudflare امروز",worker_requests:"🔹 درخواست‌های ورکر: {a} از {b}",
+ worker_errors:"🔹 خطاهای ورکر: {n}",ai_calls:"🔹 تماس‌های هوش مصنوعی: {n}",queue_messages:"🔹 پیام‌های صف پردازش‌شده: {n}",
+ app_title:"📊 <b>مینی‌اپ داشبورد</b>",
+ app_body:"داشبورد و کنترل‌های بات را از دکمه پایین باز کنید؛ دکمه داشبورد کنار کادر پیام هم همیشه هست.",
+ open_dashboard:"📊 بازکردن داشبورد",app_off:"مینی‌اپ فعلاً خاموش است؛ داشبورد متنی با /dashboard کار می‌کند.",
+ no_active_task:"🕊️ <b>تسک فعالی نیست</b>\n{sep}\nچیزی برای لغو نیست.",
+ cancellation_recorded:"🛑 <b>لغو ثبت شد</b>\n{sep}\nآخرین تسک در اولین نقطه امن متوقف می‌شود.",
+ dashboard_menu_btn:"داشبورد",nothing_changed:"چیزی عوض نشد",cancelled_toast:"لغو شد",
+ checklist_not_found:"چک‌لیست پیدا نشد",deleted_toast:"حذف شد",full_text_copy:"متن کامل برای کپی فرستاده شد",
+ summary_title:"📝 <b>خلاصه</b>",translation_title:"🌐 <b>ترجمه به {v}</b>",persian:"فارسی",english:"انگلیسی",
+ checklist_format:"✅ <b>چک‌لیست</b>\n{sep}\nقالب درست:\n<code>checklist create: عنوان | مورد اول، مورد دوم، مورد سوم</code>",
+ late_note:"نکته دیررسیده؛ به تسک بعدی این موضوع تبدیل شد",
+ queued_thread_prev:"در صف این موضوع، منتظر تمام‌شدن تسک قبلی",
+ reached_queue:"به صف Muse رسید؛ Muse در حال بیدارشدن است",
+ queue_ahead:"در صف؛ {n} تسک جلوتر است",queue_ahead_thread:"در صف این موضوع؛ {n} تسک جلوتر است",
+}};
+const normLang=v=>v==="fa"?"fa":"en";
+async function uiLang(env){try{return normLang((await getSetting(env,"ui_language"))?.value);}catch{return "en";}}
+function T(lang,key,vars){let s=(UI_STRINGS[normLang(lang)]||UI_STRINGS.en)[key]??UI_STRINGS.en[key]??key;if(vars)for(const k of Object.keys(vars))s=String(s).replaceAll("{"+k+"}",String(vars[k]));return s;}
+const pipelineFor=lang=>UI_STRINGS[normLang(lang)].pipeline;
 const sessionKey=threadId=>Number(threadId)||0;
 // Stuck queued_local recovery (bug fix): a task acked into the local queue
 // that the processor never picks up (no stage progress for the stale
@@ -83,6 +224,30 @@ const sessionKey=threadId=>Number(threadId)||0;
 const QUEUED_LOCAL_STALE_MS=2*60*60*1000;
 const queuedLocalCutoff=()=>Date.now()-QUEUED_LOCAL_STALE_MS;
 const openTaskClause=()=>"(status IN ('received','ready','processing','processing_local') OR (status='queued_local' AND updated_at>="+queuedLocalCutoff()+"))";
+// Live queue position (bug fix): stage_detail is written once, so a
+// baked-in ahead count goes stale as the queue drains and the mini app
+// and status notification showed e.g. "12 task(s) ahead" for the only
+// running task. Queue details are stored without a number (legacy rows
+// may still carry one); every display recomputes the count live from
+// the open tasks ahead of this one, scoped to its session when parallel
+// sessions are on. The stored text is never the source of the number.
+const QUEUE_DETAIL_RE=/task\(s\) ahead|^(In queue|In this thread queue|Queued in this thread)([;,].*)?$/;
+const isQueueDetail=d=>QUEUE_DETAIL_RE.test(String(d||""));
+function queueDetailText(lang,ahead,thread){
+ if(!(ahead>0))return T(lang,"reached_queue");
+ return T(lang,thread?"queue_ahead_thread":"queue_ahead",{n:ahead});
+}
+async function liveAhead(env,id,threadId){
+ const parallel=await parallelEnabled(env);
+ const row=parallel
+  ?await env.DB.prepare("SELECT COUNT(*) c FROM updates WHERE kind='task' AND "+openTaskClause()+" AND update_id<? AND COALESCE(thread_id,0)=COALESCE(?,0)").bind(id,threadId).first().catch(()=>null)
+  :await env.DB.prepare("SELECT COUNT(*) c FROM updates WHERE kind='task' AND "+openTaskClause()+" AND update_id<?").bind(id).first().catch(()=>null);
+ return Number(row?.c||0);
+}
+async function liveDetail(env,id,threadId,detail,lang){
+ if(!isQueueDetail(detail))return detail||"";
+ return queueDetailText(lang,await liveAhead(env,id,threadId),await parallelEnabled(env));
+}
 async function recoverStuckQueuedLocal(env){
  try{
   await ensureSchema(env);
@@ -104,14 +269,14 @@ async function recoverStuckQueuedLocal(env){
 // Effective thread: stray thread_ids collapse to the general session
 // whenever the threads/parallel flag is off.
 async function effThread(env,threadId){return await parallelEnabled(env)?(threadId||null):null;}
-async function sessionsData(env){
+async function sessionsData(env,lang=null){
  await ensureSchema(env);
- const parallel=await parallelEnabled(env);
+ const parallel=await parallelEnabled(env);lang=lang||await uiLang(env);
  const rows=await env.DB.prepare(parallel?"SELECT COALESCE(u.thread_id,0) session,u.status,COUNT(*) c,MAX(u.task_title) title,t.name topic_name FROM updates u LEFT JOIN topics t ON t.thread_id=u.thread_id WHERE u.kind='task' AND "+openTaskClause().replaceAll("status","u.status").replaceAll("updated_at","u.updated_at")+" GROUP BY session,u.status":"SELECT 0 session,u.status,COUNT(*) c,MAX(u.task_title) title,NULL topic_name FROM updates u WHERE u.kind='task' AND "+openTaskClause()+" GROUP BY u.status").all().catch(()=>({results:[]}));
  const bySession={};
  for(const r of rows.results||[]){
    const k=String(r.session);
-   if(!bySession[k])bySession[k]={session:Number(r.session),thread_id:Number(r.session)||null,name:r.topic_name||(Number(r.session)?"Unnamed thread":"General chat"),processing:0,queued:0,open:0,title:r.title||null};
+   if(!bySession[k])bySession[k]={session:Number(r.session),thread_id:Number(r.session)||null,name:r.topic_name||(Number(r.session)?T(lang,"unnamed_thread"):T(lang,"general_chat")),processing:0,queued:0,open:0,title:r.title||null};
    if(r.status==="processing_local"||r.status==="processing")bySession[k].processing+=r.c;else bySession[k].queued+=r.c;
    bySession[k].open+=r.c;if(r.title)bySession[k].title=r.title;
  }
@@ -122,12 +287,13 @@ async function convertSteerToTask(env,steer){
  // A steering note the processor never saw becomes the next independent
  // task in the same session, with its own status notification: nothing lost.
  const thread=await effThread(env,steer.thread_id||null);
- await env.DB.prepare("UPDATE updates SET kind='task',status='ready',attached_to=NULL,current_stage=3,stage_detail=?,updated_at=? WHERE update_id=?").bind("Late note; turned into the next task in this thread",Date.now(),steer.update_id).run();
+ const lang=await uiLang(env);
+ await env.DB.prepare("UPDATE updates SET kind='task',status='ready',attached_to=NULL,current_stage=3,stage_detail=?,updated_at=? WHERE update_id=?").bind(T(lang,"late_note"),Date.now(),steer.update_id).run();
  const ownerMsg=await env.DB.prepare("SELECT message_id FROM bot_messages WHERE update_id=? AND role='owner' ORDER BY message_id DESC LIMIT 1").bind(steer.update_id).first().catch(()=>null);
- const detail="Late note; turned into the next task in this thread";
- let sent=await sendOwner(env,compactStatusText("",3,detail),{...(ownerMsg?.message_id>0?{reply_parameters:{message_id:ownerMsg.message_id}}:{}),reply_markup:buttons(steer.update_id,false),...(thread?{message_thread_id:thread}:{})});
- if(!sent?.message_id)sent=await sendOwner(env,compactStatusText("",3,detail),{reply_markup:buttons(steer.update_id,false),...(thread?{message_thread_id:thread}:{})});
- if(sent?.message_id)await env.DB.prepare("UPDATE updates SET status_message_id=?,status_sig=?,status_edits=0,updated_at=? WHERE update_id=?").bind(sent.message_id,sig(compactStatusText("",3,detail),buttons(steer.update_id,false)),Date.now(),steer.update_id).run().catch(()=>null);
+ const detail=T(lang,"late_note");
+ let sent=await sendOwner(env,compactStatusText("",3,detail,lang),{...(ownerMsg?.message_id>0?{reply_parameters:{message_id:ownerMsg.message_id}}:{}),reply_markup:buttons(steer.update_id,false,lang),...(thread?{message_thread_id:thread}:{})});
+ if(!sent?.message_id)sent=await sendOwner(env,compactStatusText("",3,detail,lang),{reply_markup:buttons(steer.update_id,false,lang),...(thread?{message_thread_id:thread}:{})});
+ if(sent?.message_id)await env.DB.prepare("UPDATE updates SET status_message_id=?,status_sig=?,status_edits=0,updated_at=? WHERE update_id=?").bind(sent.message_id,sig(compactStatusText("",3,detail,lang),buttons(steer.update_id,false,lang)),Date.now(),steer.update_id).run().catch(()=>null);
  await env.INBOX_QUEUE.send({update_id:steer.update_id,kind:"task"});
  if(sent?.message_id)await env.INBOX_QUEUE.send({type:"animate",update_id:steer.update_id},{delaySeconds:5});
  const text=(steer.transcript||steer.summary||"").trim();
@@ -186,6 +352,7 @@ async function sendDraft(env,id,textOverride=null){
 }
 async function cancelTask(env,id,processingDetail){
  await ensureSchema(env).catch(()=>null);
+ const lang=await uiLang(env);
  await env.DB.prepare("UPDATE updates SET status='cancelled',updated_at=? WHERE kind='steer' AND attached_to=? AND status='steer_pending'").bind(Date.now(),id).run().catch(()=>null);
  const row=await env.DB.prepare("SELECT status,status_message_id FROM updates WHERE update_id=?").bind(id).first();
  await env.DB.prepare("INSERT OR REPLACE INTO controls(update_id,action,created_at) VALUES(?,?,?)").bind(id,"cancel",Date.now()).run();
@@ -194,46 +361,46 @@ async function cancelTask(env,id,processingDetail){
  if(row.status!=="processing"&&row.status!=="processing_local"){
    // Send the cancellation notice BEFORE marking cancelled: finalizeStatus
    // refuses cancelled tasks, so marking first would swallow the message.
-   if(row.status_message_id)await finalizeStatus(env,id,"🛑 <b>Task cancelled</b>","HTML",{quick:false});
+   if(row.status_message_id)await finalizeStatus(env,id,T(lang,"task_cancelled"),"HTML",{quick:false});
    await env.DB.prepare("UPDATE updates SET status='cancelled',payload=NULL,updated_at=? WHERE update_id=?").bind(Date.now(),id).run();
  }else{
    // Cancel-while-processing fix: mark cancelled immediately so the agent's
    // later finalize is refused instead of delivering a result and looping.
    await env.DB.prepare("UPDATE updates SET status='cancelled',payload=NULL,stage_detail=?,updated_at=? WHERE update_id=? AND status IN ('processing','processing_local')").bind(processingDetail,Date.now(),id).run();
    if(row.status_message_id){
-     await tg(env,"editMessageText",{chat_id:OWNER_CHAT_ID,message_id:row.status_message_id,parse_mode:"HTML",text:"🛑 <b>Task cancelled</b>",reply_markup:{inline_keyboard:[]}}).catch(()=>null);
+     await tg(env,"editMessageText",{chat_id:OWNER_CHAT_ID,message_id:row.status_message_id,parse_mode:"HTML",text:T(lang,"task_cancelled"),reply_markup:{inline_keyboard:[]}}).catch(()=>null);
      await env.DB.prepare("DELETE FROM bot_messages WHERE message_id=?").bind(row.status_message_id).run().catch(()=>null);
      await env.DB.prepare("UPDATE updates SET status_message_id=NULL,updated_at=? WHERE update_id=? AND status='cancelled'").bind(Date.now(),id).run().catch(()=>null);
    }
  }
 }
 // Button colour system (Telegram style: primary=blue info/main action, success=green confirm/publish, danger=red cancel/destructive)
-function buttons(updateId,expanded=false){return {inline_keyboard:[[{text:"🛑 Cancel task",callback_data:`cancel:${updateId}`,style:"danger"},{text:expanded?"🔽 Hide details":"ℹ️ Details",callback_data:`details:${updateId}`}]]};}
+function buttons(updateId,expanded=false,lang="en"){return {inline_keyboard:[[{text:T(lang,"cancel_task"),callback_data:`cancel:${updateId}`,style:"danger"},{text:expanded?T(lang,"hide_details"):T(lang,"details"),callback_data:`details:${updateId}`}]]};}
 const SEP="━━━━━━━━━━━━━━";
 function summary(update){const m=update.message||update.edited_message||update.channel_post||update.edited_channel_post||{};const t=(m.text||m.caption||"").trim().replace(/\s+/g," ");if(t)return t.slice(0,120);if(update.callback_query){const a={"act:sum":"Summarizing the previous answer","act:tr":"Translating the previous answer","act:post":"Turning the previous answer into a channel post","act:mem":"Saving the previous answer to memory"}[update.callback_query.data];return a||"Button selection";}for(const k of ["photo","document","video","audio","voice","animation","video_note","sticker","location","venue","contact","poll","dice","checklist"])if(m[k])return `${k} message`;return "Telegram task";}
 
-const PIPELINE=["Message received in Telegram","Validated and stored securely in Cloudflare","Transferred to the Muse queue","Muse wakes up and picks up the task","Doing the task","Sending the result"];
+const PIPELINE=UI_STRINGS.en.pipeline;
 const DIGITS=["0","1","2","3","4","5","6"];
 // Owner-approved 2026-12-28: with the native subtask draft carrying the live
 // activity, the notification is calm and minimal — no spinner, no cycling
 // dots, no per-second rotational edits. It is edited only when the stage or
 // its detail really changes (enforced by the signature check in renderStatus).
-function pipelineText(taskSummary,current,detail=""){
- const lines=PIPELINE.map((label,i)=>{
+function pipelineText(taskSummary,current,detail="",lang="en"){
+ const lines=pipelineFor(lang).map((label,i)=>{
    const n=i+1;
    if(n<current)return `✅ ${label}`;
-   if(n===current)return `🔹 <b>${label}</b> ← now`;
+   if(n===current)return `🔹 <b>${label}</b> ← ${T(lang,"now")}`;
    return `⚪ ${label}`;
  });
- return `🧭 <b>Task progress</b>\n${SEP}${taskSummary?`\n📝 ${esc(taskSummary)}`:""}\n\n${lines.join("\n")}${detail?`\n\n📌 ${esc(detail)}`:""}`;
+ return `${T(lang,"task_progress")}\n${SEP}${taskSummary?`\n📝 ${esc(taskSummary)}`:""}\n\n${lines.join("\n")}${detail?`\n\n📌 ${esc(detail)}`:""}`;
 }
-function compactStatusText(taskSummary,current,detail=""){
+function compactStatusText(taskSummary,current,detail="",lang="en"){
  const stage=Math.max(1,Math.min(PIPELINE.length,current));
- const label=PIPELINE[stage-1];
- return `🧭 <b>Task status</b>\n${SEP}\n🔹 <b>${label}</b> · step ${DIGITS[stage]} of ${DIGITS[PIPELINE.length]}${taskSummary?`\n📝 ${esc(taskSummary)}`:""}${detail?`\n📌 ${esc(detail)}`:""}`;
+ const label=pipelineFor(lang)[stage-1];
+ return `${T(lang,"task_status")}\n${SEP}\n🔹 <b>${label}</b> · ${T(lang,"step_of",{a:DIGITS[stage],b:DIGITS[PIPELINE.length]})}${taskSummary?`\n📝 ${esc(taskSummary)}`:""}${detail?`\n📌 ${esc(detail)}`:""}`;
 }
-function statusViewText(taskSummary,current,detail,expanded){
- return expanded?pipelineText(taskSummary,current,detail):compactStatusText(taskSummary,current,detail);
+function statusViewText(taskSummary,current,detail,expanded,lang="en"){
+ return expanded?pipelineText(taskSummary,current,detail,lang):compactStatusText(taskSummary,current,detail,lang);
 }
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function acquireStatusLock(env,id,waitMs=0){
@@ -251,10 +418,14 @@ async function releaseStatusLock(env,id){
 }
 async function renderStatus(env,id){
  await ensureSchema(env);
- const row=await env.DB.prepare("SELECT status_message_id,task_title,current_stage,stage_detail,details_expanded,status_sig,status_edits FROM updates WHERE update_id=?").bind(id).first();
+ const row=await env.DB.prepare("SELECT status_message_id,task_title,current_stage,stage_detail,details_expanded,status_sig,status_edits,thread_id FROM updates WHERE update_id=?").bind(id).first();
  if(!row?.status_message_id||Number(row.current_stage)>=7)return null;
- const text=statusViewText(row.task_title||"",Math.max(1,Math.min(6,Number(row.current_stage)||3)),row.stage_detail||"",!!row.details_expanded);
- const reply_markup=buttons(id,!!row.details_expanded);
+ const lang=await uiLang(env);
+ // Queue detail: recompute the ahead count live; the stored text may
+ // carry a stale baked-in number from when the task was created.
+ const detail=await liveDetail(env,id,row.thread_id,row.stage_detail||"",lang);
+ const text=statusViewText(row.task_title||"",Math.max(1,Math.min(6,Number(row.current_stage)||3)),detail,!!row.details_expanded,lang);
+ const reply_markup=buttons(id,!!row.details_expanded,lang);
  const signature=sig(text,reply_markup);
  // Edit only on a real change (new stage, new detail, details toggled);
  // an unchanged render is a no-op, never a rotational/timer edit.
@@ -349,31 +520,38 @@ async function draftTick(env,id){
  await env.INBOX_QUEUE.send({type:"animate",update_id:id},{delaySeconds:5});
 }
 async function counts(env){const r=await env.DB.prepare("SELECT status,COUNT(*) c FROM updates WHERE kind='task' AND "+openTaskClause()+" GROUP BY status").all();const out={received:0,ready:0,queued:0,processing:0};for(const row of r.results||[]){if(row.status==="queued_local")out.queued+=row.c;else if(row.status==="processing_local")out.processing+=row.c;else out[row.status]+=row.c;}out.open=out.received+out.ready+out.queued+out.processing;const stuck=await env.DB.prepare("SELECT COUNT(*) c FROM updates WHERE kind='task' AND status='queued_local' AND updated_at<?").bind(queuedLocalCutoff()).first().catch(()=>({c:0}));out.stuck_queued_local=Number(stuck?.c||0);return out;}
-function formatDateTime(ts){try{return new Intl.DateTimeFormat("en-US",{timeZone:TIME_ZONE,weekday:"long",day:"numeric",month:"long",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date(ts));}catch{return new Date(ts).toISOString();}}
-async function statusText(env){const c=await counts(env);const dayStart=Date.now()-((Date.now()+12600000)%86400000);const done=await env.DB.prepare("SELECT COUNT(*) c,MAX(updated_at) last FROM updates WHERE kind='task' AND status='done' AND updated_at>=?").bind(dayStart).first();return `🤖 <b>Bot status</b>\n${SEP}\n🟢 <b>Connection:</b> active and ready for messages\n📥 <b>Waiting in queue:</b> ${c.received+c.ready+c.queued}\n⚙️ <b>In progress:</b> ${c.processing}\n🧾 <b>Open tasks:</b> ${c.open}\n✅ <b>Done today:</b> ${done?.c||0}\n📣 <b>Destination channel:</b> ${CHANNEL_USERNAME?"@"+esc(CHANNEL_USERNAME):"not set yet"}`;}
-async function queueText(env){
+function formatDateTime(ts,lang="en"){try{return new Intl.DateTimeFormat(normLang(lang)==="fa"?"fa-IR":"en-US",{timeZone:TIME_ZONE,weekday:"long",day:"numeric",month:"long",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date(ts));}catch{return new Date(ts).toISOString();}}
+async function statusText(env,lang=null){
+ lang=lang||await uiLang(env);
+ const c=await counts(env);const dayStart=Date.now()-((Date.now()+12600000)%86400000);
+ const done=await env.DB.prepare("SELECT COUNT(*) c,MAX(updated_at) last FROM updates WHERE kind='task' AND status='done' AND updated_at>=?").bind(dayStart).first();
+ return `${T(lang,"bot_status")}\n${SEP}\n${T(lang,"connection")}\n${T(lang,"waiting_queue",{n:c.received+c.ready+c.queued})}\n${T(lang,"in_progress",{n:c.processing})}\n${T(lang,"open_tasks",{n:c.open})}\n${T(lang,"done_today",{n:done?.c||0})}\n${T(lang,"destination_channel",{v:CHANNEL_USERNAME?"@"+esc(CHANNEL_USERNAME):T(lang,"not_set_yet")})}`;
+}
+async function queueText(env,lang=null){
+ lang=lang||await uiLang(env);
  await ensureSchema(env);
  const parallel=await parallelEnabled(env);
  const rows=await env.DB.prepare(parallel?"SELECT u.update_id,u.status,u.task_title,u.current_stage,u.stage_detail,u.created_at,COALESCE(u.thread_id,0) session,t.name topic_name FROM updates u LEFT JOIN topics t ON t.thread_id=u.thread_id WHERE u.kind='task' AND "+openTaskClause().replaceAll("status","u.status").replaceAll("updated_at","u.updated_at")+" ORDER BY session ASC,u.update_id ASC LIMIT 30":"SELECT u.update_id,u.status,u.task_title,u.current_stage,u.stage_detail,u.created_at,0 session,NULL topic_name FROM updates u WHERE u.kind='task' AND "+openTaskClause()+" ORDER BY u.update_id ASC LIMIT 30").all();
  const list=rows.results||[];
- if(!list.length){const last=await env.DB.prepare("SELECT task_title,updated_at FROM updates WHERE kind='task' AND status='done' ORDER BY updated_at DESC LIMIT 1").first();return `🧾 <b>Task queue</b>\n${SEP}\n🕊️ The queue is empty; no open or stuck tasks.${last?`\n\n✅ <b>Last completed task:</b> ${esc(last.task_title||"Telegram task")}`:""}\n`;}
+ if(!list.length){const last=await env.DB.prepare("SELECT task_title,updated_at FROM updates WHERE kind='task' AND status='done' ORDER BY updated_at DESC LIMIT 1").first();return `${T(lang,"task_queue")}\n${SEP}\n${T(lang,"queue_empty")}${last?`\n\n${T(lang,"last_completed",{v:esc(last.task_title||T(lang,"telegram_task"))})}`:""}\n`;}
  const groups=new Map();
- for(const r of list){if(!groups.has(r.session))groups.set(r.session,{name:r.topic_name||(r.session?"Unnamed thread":"General chat"),items:[]});groups.get(r.session).items.push(r);}
+ for(const r of list){if(!groups.has(r.session))groups.set(r.session,{name:r.topic_name||(r.session?T(lang,"unnamed_thread"):T(lang,"general_chat")),items:[]});groups.get(r.session).items.push(r);}
  const parts=[];
  for(const g of groups.values()){
-   const lines=g.items.map((r,i)=>{const mins=Math.max(0,Math.round((Date.now()-Number(r.created_at))/60000));const state=(r.status==="processing"||r.status==="processing_local")?"⚙️ In progress":"📥 In queue";return `${i+1}. ${state} — <b>${esc(PIPELINE[Math.max(0,Math.min(5,Number(r.current_stage)-1))])}</b>\n📝 ${esc(r.task_title||"New task")}${r.stage_detail?`\n📌 ${esc(r.stage_detail)}`:""}\n⏱️ ${mins===0?"just now":mins+" min in queue"}`;});
+   const lines=g.items.map((r,i)=>{const mins=Math.max(0,Math.round((Date.now()-Number(r.created_at))/60000));const state=(r.status==="processing"||r.status==="processing_local")?T(lang,"in_progress_plain"):T(lang,"in_queue_plain");return `${i+1}. ${state} — <b>${esc(pipelineFor(lang)[Math.max(0,Math.min(5,Number(r.current_stage)-1))])}</b>\n📝 ${esc(r.task_title||T(lang,"new_task"))}${r.stage_detail?`\n📌 ${esc(isQueueDetail(r.stage_detail)?queueDetailText(lang,i,parallel):r.stage_detail)}`:""}\n⏱️ ${mins===0?T(lang,"just_now"):T(lang,"min_in_queue",{n:mins})}`;});
    parts.push(`🗂 <b>${esc(g.name)}</b>\n${lines.join("\n\n")}`);
  }
- return `🧾 <b>Task queue</b>\n${SEP}\n${parts.join("\n\n")}\n`;
+ return `${T(lang,"task_queue")}\n${SEP}\n${parts.join("\n\n")}\n`;
 }
-function channelText(){return CHANNEL_USERNAME?`📣 <b>Destination channel</b>\n${SEP}\n@${esc(CHANNEL_USERNAME)}\n\nSend the post instruction here and I will publish it.\n`:`📣 <b>Destination channel</b>\n${SEP}\nNot set yet.\n\nSend the channel username or link and make the bot a channel admin with permission to post messages.\n`;}
-function homeText(){return `👋 <b>Hello! I am Muse</b>\n${SEP}\nSend me your message and I will handle it right here; I will also show you the steps live. ✨\n\nUse the buttons below to see the bot status and task queue.`;}
-async function remindersText(env){
+function channelText(lang="en"){return CHANNEL_USERNAME?`${T(lang,"channel_title")}\n${SEP}\n@${esc(CHANNEL_USERNAME)}\n\n${T(lang,"channel_set_body")}\n`:`${T(lang,"channel_title")}\n${SEP}\n${T(lang,"channel_unset_body")}\n`;}
+function homeText(lang="en"){return `${T(lang,"hello")}\n${SEP}\n${T(lang,"home_body")}`;}
+async function remindersText(env,lang=null){
+ lang=lang||await uiLang(env);
  const rows=await env.DB.prepare("SELECT id,kind,text,due_at FROM reminders WHERE status='pending' ORDER BY due_at ASC LIMIT 10").all().catch(()=>({results:[]}));
  const list=rows.results||[];
- if(!list.length)return `⏰ <b>Reminders and scheduling</b>\n${SEP}\nNothing is scheduled.\n\nSay e.g. "remind me tomorrow at 9 to exercise" or "publish this post to the channel at 20:00" and I will set it up here.`;
- const lines=list.map(r=>`${r.kind==="channel_post"?"📣":"⏰"} <b>${esc(String(r.text).slice(0,80))}</b>\n🕐 ${formatDateTime(Number(r.due_at))}`);
- return `⏰ <b>Reminders and scheduling</b>\n${SEP}\n${lines.join("\n\n")}\n\nTo edit, tell me the new time or text; to cancel, use the button below.`;
+ if(!list.length)return `${T(lang,"reminders_title")}\n${SEP}\n${T(lang,"reminders_empty")}`;
+ const lines=list.map(r=>`${r.kind==="channel_post"?"📣":"⏰"} <b>${esc(String(r.text).slice(0,80))}</b>\n🕐 ${formatDateTime(Number(r.due_at),lang)}`);
+ return `${T(lang,"reminders_title")}\n${SEP}\n${lines.join("\n\n")}\n\n${T(lang,"reminders_footer")}`;
 }
 async function forgetTopic(env,threadId){
  // Topic gone in Telegram: drop the record and move open work to the
@@ -398,20 +576,22 @@ async function reconcileTopics(env){
  const left=await env.DB.prepare("SELECT thread_id,name FROM topics ORDER BY created_at ASC").all().catch(()=>({results:[]}));
  return left.results||[];
 }
-async function topicsText(env){
- if(!await parallelEnabled(env))return `🗂 <b>Private topics</b>\n${SEP}\nThreads and parallel sessions are currently off, and the bot works in a single chat.\nTheir code is not deleted; turning the flag on brings them back.`;
+async function topicsText(env,lang=null){
+ lang=lang||await uiLang(env);
+ if(!await parallelEnabled(env))return `${T(lang,"topics_title")}\n${SEP}\n${T(lang,"topics_off")}`;
  const rows={results:await reconcileTopics(env)};
  const list=rows.results||[];
- if(!list.length)return `🗂 <b>Private topics</b>\n${SEP}\nNot enabled yet.\n\nEnabling them needs one manual step in BotFather:\n1. Open the @BotFather mini app (search: botfather, Open button).\n2. My bots → your bot → Bot Settings → Threads Settings\n3. Turn on Threaded Mode (if it asks for Stars, tell me before paying).\n4. Then tap /topics here so the four topics "Daily tasks, Channel, Free resources, Health" are created automatically.`;
+ if(!list.length)return `${T(lang,"topics_title")}\n${SEP}\n${T(lang,"topics_setup")}`;
  const lines=list.map(t=>`• <a href="https://t.me/${BOT_USERNAME}/${t.thread_id}">${esc(t.name)}</a>`);
- return `🗂 <b>Private topics</b>\n${SEP}\n${lines.join("\n")}\n\nEach topic is a separate conversation with its own history; replies arrive in the same topic you sent the message in.`;
+ return `${T(lang,"topics_title")}\n${SEP}\n${lines.join("\n")}\n\n${T(lang,"topics_footer")}`;
 }
-async function checklistsText(env){
+async function checklistsText(env,lang=null){
+ lang=lang||await uiLang(env);
  const rows=await env.DB.prepare("SELECT id,title,items FROM checklists ORDER BY updated_at DESC LIMIT 10").all().catch(()=>({results:[]}));
  const list=rows.results||[];
- if(!list.length)return `✅ <b>Checklists</b>\n${SEP}\nYou do not have any checklists yet.\n\nSay "checklist create: title | first item, second item" and I will create it.`;
- const lines=list.map(c=>{let items=[];try{items=JSON.parse(c.items);}catch{}const done=items.filter(i=>i.done).length;return `✅ <b>${esc(c.title)}</b> — ${done} of ${items.length} done`;});
- return `✅ <b>Checklists</b>\n${SEP}\n${lines.join("\n")}\n\nTo create a new one, say "checklist create: title | items", or tap a checklist to open it and tick items inside the same message.`;
+ if(!list.length)return `${T(lang,"checklists_title")}\n${SEP}\n${T(lang,"checklists_empty")}`;
+ const lines=list.map(c=>{let items=[];try{items=JSON.parse(c.items);}catch{}const done=items.filter(i=>i.done).length;return `✅ <b>${esc(c.title)}</b> — ${T(lang,"done_of",{a:done,b:items.length})}`;});
+ return `${T(lang,"checklists_title")}\n${SEP}\n${lines.join("\n")}\n\n${T(lang,"checklists_footer")}`;
 }
 
 const DEFAULT_TOPICS=["📅 Daily tasks","📣 Channel","🤖 Free resources","🏃 Health"];
@@ -442,13 +622,13 @@ async function ensureTopics(env){
  const all=await env.DB.prepare("SELECT thread_id,name FROM topics ORDER BY created_at ASC").all();
  return {ok:true,has_topics_enabled:true,created,topics:all.results||[]};
 }
-function checklistView(row){
+function checklistView(row,lang="en"){
  let items=[];try{items=JSON.parse(row.items);}catch{}
  const done=items.filter(i=>i.done).length;
  const lines=items.map(i=>i.done?`☑️ <s>${esc(i.text)}</s>`:`⬜ ${esc(i.text)}`);
- const text=`✅ <b>${esc(row.title)}</b>\n${SEP}\n${lines.join("\n")}\n\n📊 ${done} of ${items.length} done`;
+ const text=`✅ <b>${esc(row.title)}</b>\n${SEP}\n${lines.join("\n")}\n\n📊 ${T(lang,"done_of",{a:done,b:items.length})}`;
  const rows=items.map((i,idx)=>[{text:`${i.done?"☑️":"⬜"} ${String(i.text).slice(0,40)}`,callback_data:`chk:${row.id}:${idx}`}]);
- rows.push([{text:"↩️ Reset",callback_data:`chkreset:${row.id}`},{text:"🗑 Delete checklist",callback_data:`chkdel:${row.id}`,style:"danger"}]);
+ rows.push([{text:T(lang,"reset"),callback_data:`chkreset:${row.id}`},{text:T(lang,"delete_checklist"),callback_data:`chkdel:${row.id}`,style:"danger"}]);
  return {text,reply_markup:{inline_keyboard:rows}};
 }
 async function createChecklist(env,title,items,threadId=null){
@@ -458,7 +638,7 @@ async function createChecklist(env,title,items,threadId=null){
  const ins=await env.DB.prepare("INSERT INTO checklists(title,items,thread_id,created_at,updated_at) VALUES(?,?,?,?,?)").bind(String(title).slice(0,255),JSON.stringify(clean),threadId,Date.now(),Date.now()).run();
  const id=ins.meta.last_row_id;
  const row=await env.DB.prepare("SELECT * FROM checklists WHERE id=?").bind(id).first();
- const view=checklistView(row);
+ const view=checklistView(row,await uiLang(env));
  const sent=await sendOwner(env,view.text,{reply_markup:view.reply_markup,...(threadId?{message_thread_id:threadId}:{})});
  if(sent?.message_id)await env.DB.prepare("UPDATE checklists SET message_id=? WHERE id=?").bind(sent.message_id,id).run();
  return {ok:!!sent?.message_id,id,message_id:sent?.message_id||null};
@@ -506,37 +686,51 @@ async function processDueReminders(env){
  }
  return {ok:true,processed:(rows.results||[]).length,sent,failed};
 }
-async function pageText(env,page){if(page==="status")return statusText(env);if(page==="queue")return queueText(env);if(page==="channel")return channelText();if(page==="reminders")return remindersText(env);if(page==="topics")return topicsText(env);if(page==="checklists")return checklistsText(env);if(page==="dashboard")return dashboardText(env);if(page==="help")return helpText(await routerEnabled(env));return homeText();}
+async function pageText(env,page,lang=null){
+ lang=lang||await uiLang(env);
+ if(page==="status")return statusText(env,lang);
+ if(page==="queue")return queueText(env,lang);
+ if(page==="channel")return channelText(lang);
+ if(page==="reminders")return remindersText(env,lang);
+ if(page==="topics")return topicsText(env,lang);
+ if(page==="checklists")return checklistsText(env,lang);
+ if(page==="dashboard")return dashboardText(env,lang);
+ if(page==="help")return helpText(await routerEnabled(env),lang);
+ return homeText(lang);
+}
 function navBtn(text,page,stack){return {text,callback_data:`nav:${page}:${stack.join(".")}`};}
-async function pageButtons(env,page,stack=[]){
- const back=stack.length?[[{text:"⬅️ Back",callback_data:`nav:back:${stack.join(".")}`}]]:[];
- const go=(text,target)=>navBtn(text,target,[...stack,page]);
- if(page==="home")return {inline_keyboard:[[{text:"📊 Status",callback_data:"nav:status:home"},{text:"🧾 Task queue",callback_data:"nav:queue:home"}],[{text:"📣 Channel",callback_data:"nav:channel:home"},{text:"⏰ Reminders",callback_data:"nav:reminders:home"}],[{text:"🗂 Topics",callback_data:"nav:topics:home"},{text:"✅ Checklists",callback_data:"nav:checklists:home"}],[{text:"📊 Dashboard",callback_data:"nav:dashboard:home"},{text:"💡 Help",callback_data:"nav:help:home"}]]};
- if(page==="dashboard")return {inline_keyboard:[[navBtn("🔄 Refresh dashboard","dashboard",stack)],[go("🧾 Task queue","queue"),go("⏰ Reminders","reminders")],[go("✅ Checklists","checklists"),go("📣 Channel","channel")],...back]};
- if(page==="status")return {inline_keyboard:[[navBtn("🔄 Refresh status","status",stack)],[go("🧾 View task queue","queue")],...back]};
- if(page==="queue")return {inline_keyboard:[[navBtn("🔄 Refresh queue","queue",stack)],[go("📊 System status","status")],[{text:"🛑 Cancel last task",callback_data:`nav:cancel-last:${stack.join(".")}`,style:"danger"}],...back]};
- if(page==="channel")return {inline_keyboard:[[navBtn("🔄 Refresh channel","channel",stack)],[go("💡 Channel setup guide","help")],...back]};
+async function pageButtons(env,page,stack=[],lang=null){
+ lang=lang||await uiLang(env);
+ const back=stack.length?[[{text:T(lang,"back"),callback_data:`nav:back:${stack.join(".")}`}]]:[];
+ const go=(key,target)=>navBtn(T(lang,key),target,[...stack,page]);
+ const langBtn={text:T(lang,"language_btn"),callback_data:`lang:${lang==="fa"?"en":"fa"}:${page}:${stack.join(".")}`};
+ if(page==="home")return {inline_keyboard:[[{text:T(lang,"status_btn"),callback_data:"nav:status:home"},{text:T(lang,"queue_btn"),callback_data:"nav:queue:home"}],[{text:T(lang,"channel_btn"),callback_data:"nav:channel:home"},{text:T(lang,"reminders_btn"),callback_data:"nav:reminders:home"}],[{text:T(lang,"topics_btn"),callback_data:"nav:topics:home"},{text:T(lang,"checklists_btn"),callback_data:"nav:checklists:home"}],[{text:T(lang,"dashboard_btn"),callback_data:"nav:dashboard:home"},{text:T(lang,"help_btn"),callback_data:"nav:help:home"}],[langBtn]]};
+ if(page==="dashboard")return {inline_keyboard:[[navBtn(T(lang,"refresh_dashboard"),"dashboard",stack)],[go("queue_btn","queue"),go("reminders_btn","reminders")],[go("checklists_btn","checklists"),go("channel_btn","channel")],[langBtn],...back]};
+ if(page==="status")return {inline_keyboard:[[navBtn(T(lang,"refresh_status"),"status",stack)],[go("view_queue","queue")],...back]};
+ if(page==="queue")return {inline_keyboard:[[navBtn(T(lang,"refresh_queue"),"queue",stack)],[go("system_status","status")],[{text:T(lang,"cancel_last"),callback_data:`nav:cancel-last:${stack.join(".")}`,style:"danger"}],...back]};
+ if(page==="channel")return {inline_keyboard:[[navBtn(T(lang,"refresh_channel"),"channel",stack)],[go("channel_guide","help")],...back]};
  if(page==="reminders"){
    const rows=await env.DB.prepare("SELECT id,text FROM reminders WHERE status='pending' ORDER BY due_at ASC LIMIT 10").all().catch(()=>({results:[]}));
-   const cancels=(rows.results||[]).map(r=>[{text:`🗑 Cancel: ${String(r.text).slice(0,30)}`,callback_data:`remcancel:${r.id}`,style:"danger"}]);
-   return {inline_keyboard:[[navBtn("🔄 Refresh reminders","reminders",stack)],...cancels,...back]};
+   const cancels=(rows.results||[]).map(r=>[{text:T(lang,"cancel_prefix",{v:String(r.text).slice(0,30)}),callback_data:`remcancel:${r.id}`,style:"danger"}]);
+   return {inline_keyboard:[[navBtn(T(lang,"refresh_reminders"),"reminders",stack)],...cancels,...back]};
  }
  if(page==="topics"){
    const rows=await env.DB.prepare("SELECT thread_id,name FROM topics ORDER BY created_at ASC").all().catch(()=>({results:[]}));
    const links=(rows.results||[]).map(t=>[{text:t.name,url:`https://t.me/${BOT_USERNAME}/${t.thread_id}`}]);
-   return {inline_keyboard:[...links,[navBtn("🔄 Refresh topics","topics",stack)],...back]};
+   return {inline_keyboard:[...links,[navBtn(T(lang,"refresh_topics"),"topics",stack)],...back]};
  }
  if(page==="checklists"){
    const rows=await env.DB.prepare("SELECT id,title FROM checklists ORDER BY updated_at DESC LIMIT 10").all().catch(()=>({results:[]}));
-   const shows=(rows.results||[]).map(c=>[{text:`✅ ${String(c.title).slice(0,40)}`,callback_data:`chkshow:${c.id}`}]);
-   return {inline_keyboard:[...shows,[navBtn("🔄 Refresh checklists","checklists",stack)],...back]};
+   const shows=(rows.results||[]).map(c=>[{text:`✅ ${String(c.title).slice(0,40)}`,callback_data:`chkshow:${c.id}`}] );
+   return {inline_keyboard:[...shows,[navBtn(T(lang,"refresh_checklists"),"checklists",stack)],...back]};
  }
- if(page==="help")return {inline_keyboard:[[go("📊 Dashboard","dashboard"),go("📊 Bot status","status")],[go("🧾 Task queue","queue"),go("📣 Destination channel","channel")],[go("⏰ Reminders","reminders"),go("🗂 Topics","topics")],[go("✅ Checklists","checklists")],...back]};
+ if(page==="help")return {inline_keyboard:[[go("dashboard_btn","dashboard"),go("bot_status_btn","status")],[go("queue_btn","queue"),go("destination_channel_btn","channel")],[go("reminders_btn","reminders"),go("topics_btn","topics")],[go("checklists_btn","checklists")],[langBtn],...back]};
  return {inline_keyboard:back};
 }
 function sig(text,markup){let h=5381;const str=text+JSON.stringify(markup);for(let i=0;i<str.length;i++)h=((h<<5)+h+str.charCodeAt(i))>>>0;return String(h);}
 async function showPage(env,page,stack=[],messageId=null,threadId=null){
- const text=await pageText(env,page);const reply_markup=await pageButtons(env,page,stack);
+ const lang=await uiLang(env);
+ const text=await pageText(env,page,lang);const reply_markup=await pageButtons(env,page,stack,lang);
  if(messageId){
    const signature=sig(text,reply_markup);
    const prev=await env.DB.prepare("SELECT page,signature FROM menu_state WHERE message_id=?").bind(messageId).first().catch(()=>null);
@@ -549,7 +743,7 @@ async function showPage(env,page,stack=[],messageId=null,threadId=null){
  if(sent?.message_id)await env.DB.prepare("INSERT OR REPLACE INTO menu_state(message_id,page,signature,updated_at) VALUES(?,?,?,?)").bind(sent.message_id,page,sig(text,reply_markup),Date.now()).run().catch(()=>null);
  return sent;
 }
-function helpText(routerOn=false){return `👋 <b>Hello! I am Muse</b>\n${SEP}\nI chat with you right here in the bot and handle your requests.\n\n✍️ Send text, photos, files, voice messages and videos; you will see the steps live right here.\n📣 For channel posts, first send the channel username or link and make the bot a channel admin.\n⏰ Reminders and scheduled posts: "remind me tomorrow at 9"\n✅ Checklists: "checklist create: title | first item, second item"\n🎙 Send a voice message and it is transcribed automatically; to summarize or translate any answer, reply to that answer and write "summarize" or "translate"; "post to channel", "save" and "copy" work the same way.\n🗂 Conversations also live in separate topics.${routerOn?"\n⚡ Simple text may be answered by the worker itself (labelled \"worker generated\"); reply to such an answer asking for the agent, or start a message with \"agent:\" to go straight to the full agent.":""}\n\n<b>Quick commands</b>\n📊 /dashboard — bot dashboard\n📱 /app — dashboard and control mini app\n📊 /status — bot status\n🧾 /queue — task queue\n📣 /channel — channel status\n⏰ /reminders — reminders and scheduling\n🗂 /topics — private topics\n✅ /checklists — checklists\n🛑 /cancel — cancel the latest task\n💡 /help — help`;}
+function helpText(routerOn=false,lang="en"){return `${T(lang,"hello")}\n${SEP}\n${T(lang,"help_body")}${routerOn?T(lang,"help_router"):""}\n\n${T(lang,"quick_commands")}`;}
 async function sendOwner(env,text,extra={}){let sent=await tg(env,"sendMessage",{chat_id:OWNER_CHAT_ID,text,parse_mode:"HTML",...extra});if(!sent?.message_id&&extra.message_thread_id){const {message_thread_id:_t,reply_parameters:_r,...rest}=extra;sent=await tg(env,"sendMessage",{chat_id:OWNER_CHAT_ID,text,parse_mode:"HTML",...rest});}if(sent?.message_id)await recordMessage(env,sent.message_id,"assistant",plain(text),extra.reply_parameters?.message_id||null,null,extra.message_thread_id||null);return sent;}
 // ---- Workers AI layer (owner-approved 2026-12-28, item 1 without image
 // generation) + dashboard widget (item 6). Free tier: 10,000 Neurons/day,
@@ -1030,6 +1224,7 @@ async function usageSnapshot(env){
 }
 async function dashboardData(env){
  await ensureSchema(env);
+ const lang=await uiLang(env);
  const c=await counts(env);
  const dayStart=Date.now()-((Date.now()+12600000)%86400000);
  const done=await env.DB.prepare("SELECT COUNT(*) c FROM updates WHERE kind='task' AND status='done' AND updated_at>=?").bind(dayStart).first().catch(()=>({c:0}));
@@ -1039,48 +1234,48 @@ async function dashboardData(env){
  const aiCalls=Object.values(usage).reduce((a,u)=>a+(u.count||0),0);
  return {
   open:c.open,waiting:c.received+c.ready+c.queued,processing:c.processing,done_today:Number(done?.c||0),
-  reminders:(rems.results||[]).map(r=>({kind:r.kind,text:String(r.text).slice(0,60),due:formatDateTime(Number(r.due_at))})),
+  reminders:(rems.results||[]).map(r=>({kind:r.kind,text:String(r.text).slice(0,60),due:formatDateTime(Number(r.due_at),lang)})),
   checklists:(chks.results||[]).map(r=>{let items=[];try{items=JSON.parse(r.items);}catch{}return {title:String(r.title).slice(0,40),done:items.filter(i=>i.done).length,total:items.length};}),
   channel:CHANNEL_USERNAME||null,members:await channelMembers(env),
   ai_calls:aiCalls,ai_enabled:await aiEnabled(env),draft_enabled:await draftEnabled(env),
-  usage:{...((await usageSnapshot(env))||{}),cloudflare:await cloudflareSelfUsage(env)},sessions:await sessionsData(env),
+  usage:{...((await usageSnapshot(env))||{}),cloudflare:await cloudflareSelfUsage(env)},sessions:await sessionsData(env,lang),language:lang,
   parallel_enabled:await parallelEnabled(env),steer_enabled:await steerEnabled(env)
  };
 }
 function dashboardStateJson(d){
  // chat_data cap is 1024 bytes; keep titles short and drop empties.
- const u=d.usage||{},mu=u.muse||{},cu=u.cloudflare||{};const s={o:d.open,w:d.waiting,p:d.processing,d:d.done_today,r:d.reminders.map(x=>[x.kind==="channel_post"?1:0,x.text.slice(0,34),x.due]),c:d.checklists.map(x=>[x.title.slice(0,30),x.done,x.total]),ch:d.channel,m:d.members,ai:d.ai_calls,u:[mu.weekly_used_pct??null,mu.extra_left||null,cu.worker_requests??null,cu.ai_calls??null,cu.queue_messages??null,cu.worker_errors??null,null,u.age_min??null]};
+ const u=d.usage||{},mu=u.muse||{},cu=u.cloudflare||{};const s={lg:d.language||"en",o:d.open,w:d.waiting,p:d.processing,d:d.done_today,r:d.reminders.map(x=>[x.kind==="channel_post"?1:0,x.text.slice(0,34),x.due]),c:d.checklists.map(x=>[x.title.slice(0,30),x.done,x.total]),ch:d.channel,m:d.members,ai:d.ai_calls,u:[mu.weekly_used_pct??null,mu.extra_left||null,cu.worker_requests??null,cu.ai_calls??null,cu.queue_messages??null,cu.worker_errors??null,null,u.age_min??null]};
  let out=JSON.stringify(s);
  while(new TextEncoder().encode(out).length>1000&&s.r.length){s.r.pop();out=JSON.stringify(s);}
  while(new TextEncoder().encode(out).length>1000&&s.c.length){s.c.pop();out=JSON.stringify(s);}
  return out;
 }
-async function dashboardText(env){
- // Plain English labels and digits, one metric per line.
+async function dashboardText(env,lang=null){
+ lang=lang||await uiLang(env);
  const d=await dashboardData(env);
- const rem=d.reminders.length?d.reminders.map(r=>(r.kind==="channel_post"?"📣":"⏰")+" <b>"+esc(r.text)+"</b>\n🕐 "+esc(r.due)).join("\n"):"Nothing scheduled";
- const chk=d.checklists.length?d.checklists.map(x=>"✅ <b>"+esc(x.title)+"</b> — "+fmtNum(x.done)+" of "+fmtNum(x.total)).join("\n"):"No checklists";
+ const rem=d.reminders.length?d.reminders.map(r=>(r.kind==="channel_post"?"📣":"⏰")+" <b>"+esc(r.text)+"</b>\n🕐 "+esc(r.due)).join("\n"):T(lang,"nothing_scheduled");
+ const chk=d.checklists.length?d.checklists.map(x=>"✅ <b>"+esc(x.title)+"</b> — "+T(lang,"done_of",{a:fmtNum(x.done),b:fmtNum(x.total)})).join("\n"):T(lang,"no_checklists");
  const mu=d.usage.muse||{},cu=d.usage.cloudflare||{};
- const extra=String(mu.extra_left||"").replace(/^([\d.]+)B tokens$/,(m,n)=>fmtNum(Number(n))+" billion tokens").replace(/^([\d.]+)M tokens$/,(m,n)=>fmtNum(Number(n))+" million tokens");
- let usage=(mu.weekly_used_pct!==undefined?"🧠 Muse weekly quota: "+fmtNum(mu.weekly_used_pct)+"% used":"🧠 Muse weekly quota: not fetched yet")
-   +(extra?"\n🎟 Extra tokens: "+extra+" left":"")
-   +(d.usage.age_min!==undefined?"\n🕓 Muse usage updated: "+(d.usage.age_min===0?"just now":fmtNum(d.usage.age_min)+" min ago"):"")
-   +"\n☁️ Cloudflare usage today"
-   +"\n🔹 Worker requests: "+fmtNum(cu.worker_requests)+" of "+fmtNum(100000)
-   +"\n🔹 Worker errors: "+fmtNum(cu.worker_errors)
-   +"\n🔹 AI calls: "+fmtNum(cu.ai_calls)
-   +"\n🔹 Queue messages processed: "+fmtNum(cu.queue_messages);
- return "📊 <b>Bot dashboard</b>\n"+SEP
- +"\n🟢 Connection is active"
- +"\n📥 In queue: "+fmtNum(d.waiting)
- +"\n⚙️ In progress: "+fmtNum(d.processing)
- +"\n🧾 Open tasks: "+fmtNum(d.open)
- +"\n✅ Done today: "+fmtNum(d.done_today)
- +(d.parallel_enabled?"\n\n🧵 <b>Active threads</b>"+(d.sessions.sessions.length?d.sessions.sessions.map(x=>"\n"+esc(x.name)+": In progress "+fmtNum(x.processing)+", in queue "+fmtNum(x.queued)).join(""):"\nNo active threads")+"\nConcurrency cap: "+fmtNum(d.sessions.cap)+" threads":"")
- +"\n\n📈 <b>Usage and limits</b>\n"+usage
- +"\n\n📣 <b>Destination channel</b>\n"+(d.channel?"@"+esc(d.channel):"Not set")+(d.members!==null?"\n👥 "+fmtNum(d.members)+" members":"")
- +"\n\n⏰ <b>Upcoming reminders</b>\n"+rem
- +"\n\n✅ <b>Checklists</b>\n"+chk;
+ const extra=String(mu.extra_left||"").replace(/^([\d.]+)B tokens$/,(m,n)=>T(lang,"billion_tokens",{n:fmtNum(Number(n))})).replace(/^([\d.]+)M tokens$/,(m,n)=>T(lang,"million_tokens",{n:fmtNum(Number(n))}));
+ let usage=(mu.weekly_used_pct!==undefined?T(lang,"claude_quota",{n:fmtNum(mu.weekly_used_pct)}):T(lang,"claude_quota_unknown"))
+   +(extra?"\n"+T(lang,"extra_tokens",{v:extra}):"")
+   +(d.usage.age_min!==undefined?"\n"+T(lang,"usage_updated",{v:d.usage.age_min===0?T(lang,"just_now"):T(lang,"min_ago",{n:fmtNum(d.usage.age_min)})}):"")
+   +"\n"+T(lang,"cf_usage")
+   +"\n"+T(lang,"worker_requests",{a:fmtNum(cu.worker_requests),b:fmtNum(100000)})
+   +"\n"+T(lang,"worker_errors",{n:fmtNum(cu.worker_errors)})
+   +"\n"+T(lang,"ai_calls",{n:fmtNum(cu.ai_calls)})
+   +"\n"+T(lang,"queue_messages",{n:fmtNum(cu.queue_messages)});
+ return T(lang,"dashboard_title")+"\n"+SEP
+ +"\n"+T(lang,"connection_active")
+ +"\n"+T(lang,"in_queue_n",{n:fmtNum(d.waiting)})
+ +"\n"+T(lang,"in_progress_n",{n:fmtNum(d.processing)})
+ +"\n"+T(lang,"open_tasks_n",{n:fmtNum(d.open)})
+ +"\n"+T(lang,"done_today_n",{n:fmtNum(d.done_today)})
+ +(d.parallel_enabled?"\n\n"+T(lang,"active_threads")+(d.sessions.sessions.length?d.sessions.sessions.map(x=>"\n"+T(lang,"thread_line",{name:esc(x.name),a:fmtNum(x.processing),b:fmtNum(x.queued)})).join(""):"\n"+T(lang,"no_active_threads"))+"\n"+T(lang,"concurrency_cap",{n:fmtNum(d.sessions.cap)}):"")
+ +"\n\n"+T(lang,"usage_limits")+"\n"+usage
+ +"\n\n"+T(lang,"channel_title")+"\n"+(d.channel?"@"+esc(d.channel):T(lang,"not_set"))+(d.members!==null?"\n"+T(lang,"members",{n:fmtNum(d.members)}):"")
+ +"\n\n"+T(lang,"upcoming_reminders")+"\n"+rem
+ +"\n\n"+T(lang,"checklists_plain")+"\n"+chk;
 }
 const DASH_HTML="<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charset=\"utf-8\"><style>"
 +"body{margin:0;padding:10px 12px;font-family:inherit;color:var(--tg-theme-text-color)}"
@@ -1091,30 +1286,35 @@ const DASH_HTML="<!DOCTYPE html><html lang=\"en\" dir=\"ltr\"><head><meta charse
 +".row{padding:3px 0;border-bottom:1px solid var(--tg-theme-section-separator-color)}"
 +".row:last-child{border-bottom:none}.muted{color:var(--tg-theme-hint-color);font-size:12px}"
 +"button{width:100%;margin-top:10px;padding:9px;border:none;border-radius:10px;background:var(--tg-theme-button-color);color:var(--tg-theme-button-text-color);font-size:14px}"
-+"</style></head><body><h3>📊 Bot dashboard</h3><div id=\"app\"></div>"
++"</style></head><body><h3 id=\"ttl\">📊 Bot dashboard</h3><div id=\"app\"></div>"
 +"<button id=\"rf\">🔄 Refresh</button><script>"
 +"var W=window.TelegramWidget;"
++"var STR={en:{title:'📊 Bot dashboard',refresh:'🔄 Refresh',loading:'Loading',open:'Open tasks',done:'Done today',queue:'In queue',prog:'In progress',rem:'⏰ Upcoming reminders',none:'Nothing scheduled',chk:'✅ Checklists',nochk:'No checklists',of:'of',usage:'📈 Usage and limits',quota:'🧠 Muse weekly quota: ',used:'% used',req:'☁️ Worker requests today: ',ofn:' of 100,000',ai:'🤖 AI calls: ',upd:'Muse usage updated: ',just:'just now',minago:' min ago',nousage:'No usage snapshot yet',chan:'📣 Destination channel',members:' members'},"
++"fa:{title:'📊 داشبورد بات',refresh:'🔄 تازه‌سازی',loading:'در حال بارگذاری',open:'تسک‌های باز',done:'انجام‌شده امروز',queue:'در صف',prog:'در حال انجام',rem:'⏰ یادآوری‌های پیش رو',none:'چیزی زمان‌بندی نشده',chk:'✅ چک‌لیست‌ها',nochk:'چک‌لیستی نیست',of:'از',usage:'📈 مصرف و سقف‌ها',quota:'🧠 سهمیه هفتگی Muse: ',used:'٪ مصرف شده',req:'☁️ درخواست‌های ورکر امروز: ',ofn:' از ۱۰۰٬۰۰۰',ai:'🤖 تماس‌های هوش مصنوعی: ',upd:'مصرف Muse به‌روز شد: ',just:'همین حالا',minago:' دقیقه پیش',nousage:'هنوز اسنپ‌شات مصرفی نیست',chan:'📣 کانال مقصد',members:' عضو'}};"
 +"function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;');}"
 +"function render(){var s=null;try{s=JSON.parse(W.chatData);}catch(e){}"
-+"if(!s){document.getElementById('app').innerHTML='<div class=\"muted\">Loading</div>';return;}"
++"var L=STR[s&&s.lg==='fa'?'fa':'en'];"
++"document.documentElement.lang=s&&s.lg==='fa'?'fa':'en';document.documentElement.dir=s&&s.lg==='fa'?'rtl':'ltr';"
++"document.getElementById('ttl').textContent=L.title;document.getElementById('rf').textContent=L.refresh;"
++"if(!s){document.getElementById('app').innerHTML='<div class=\"muted\">'+L.loading+'</div>';return;}"
 +"var h='<div class=\"grid\">';"
-+"h+='<div class=\"card\"><div class=\"n\">'+s.o+'</div><div class=\"l\">Open tasks</div></div>';"
-+"h+='<div class=\"card\"><div class=\"n\">'+s.d+'</div><div class=\"l\">Done today</div></div>';"
-+"h+='<div class=\"card\"><div class=\"n\">'+s.w+'</div><div class=\"l\">In queue</div></div>';"
-+"h+='<div class=\"card\"><div class=\"n\">'+s.p+'</div><div class=\"l\">In progress</div></div></div>';"
-+"h+='<div class=\"sec\"><b>⏰ Upcoming reminders</b>';"
++"h+='<div class=\"card\"><div class=\"n\">'+s.o+'</div><div class=\"l\">'+L.open+'</div></div>';"
++"h+='<div class=\"card\"><div class=\"n\">'+s.d+'</div><div class=\"l\">'+L.done+'</div></div>';"
++"h+='<div class=\"card\"><div class=\"n\">'+s.w+'</div><div class=\"l\">'+L.queue+'</div></div>';"
++"h+='<div class=\"card\"><div class=\"n\">'+s.p+'</div><div class=\"l\">'+L.prog+'</div></div></div>';"
++"h+='<div class=\"sec\"><b>'+L.rem+'</b>';"
 +"if(s.r&&s.r.length){for(var i=0;i<s.r.length;i++)h+='<div class=\"row\">'+(s.r[i][0]?'📣':'⏰')+' '+esc(s.r[i][1])+'<div class=\"muted\">'+esc(s.r[i][2])+'</div></div>';}"
-+"else h+='<div class=\"muted\">Nothing scheduled</div>';h+='</div>';"
-+"h+='<div class=\"sec\"><b>✅ Checklists</b>';"
-+"if(s.c&&s.c.length){for(var j=0;j<s.c.length;j++)h+='<div class=\"row\">'+esc(s.c[j][0])+' — '+s.c[j][1]+' of '+s.c[j][2]+'</div>';}"
-+"else h+='<div class=\"muted\">No checklists</div>';h+='</div>';"
-+"h+='<div class=\"sec\"><b>📈 Usage and limits</b>';"
-+"if(s.u&&s.u[0]!=null){h+='<div class=\"row\">🧠 Muse weekly quota: '+s.u[0]+'% used</div>';"
-+"h+='<div class=\"row\">☁️ Worker requests today: '+s.u[2]+' of 100,000</div>';"
-+"h+='<div class=\"row\">🤖 AI calls: '+s.u[3]+'</div>';"
-+"if(s.u[7]!=null)h+='<div class=\"muted\">Muse usage updated: '+(s.u[7]===0?'just now':s.u[7]+' min ago')+'</div>';}"
-+"else h+='<div class=\"muted\">No usage snapshot yet</div>';h+='</div>';"
-+"h+='<div class=\"sec muted\">📣 Destination channel<br><span>'+(s.ch?'@'+esc(s.ch):'')+'</span>'+(s.m!=null?' · '+s.m+' members':'')+'</div>';"
++"else h+='<div class=\"muted\">'+L.none+'</div>';h+='</div>';"
++"h+='<div class=\"sec\"><b>'+L.chk+'</b>';"
++"if(s.c&&s.c.length){for(var j=0;j<s.c.length;j++)h+='<div class=\"row\">'+esc(s.c[j][0])+' — '+s.c[j][1]+' '+L.of+' '+s.c[j][2]+'</div>';}"
++"else h+='<div class=\"muted\">'+L.nochk+'</div>';h+='</div>';"
++"h+='<div class=\"sec\"><b>'+L.usage+'</b>';"
++"if(s.u&&s.u[0]!=null){h+='<div class=\"row\">'+L.quota+s.u[0]+L.used+'</div>';"
++"h+='<div class=\"row\">'+L.req+s.u[2]+L.ofn+'</div>';"
++"h+='<div class=\"row\">'+L.ai+s.u[3]+'</div>';"
++"if(s.u[7]!=null)h+='<div class=\"muted\">'+L.upd+(s.u[7]===0?L.just:s.u[7]+L.minago)+'</div>';}"
++"else h+='<div class=\"muted\">'+L.nousage+'</div>';h+='</div>';"
++"h+='<div class=\"sec muted\">'+L.chan+'<br><span>'+(s.ch?'@'+esc(s.ch):'')+'</span>'+(s.m!=null?' · '+s.m+L.members:'')+'</div>';"
 +"document.getElementById('app').innerHTML=h;}"
 +"function refresh(){try{W.request('refresh').then(function(a){render();},function(){});}catch(e){}}"
 +"document.getElementById('rf').addEventListener('click',refresh);"
@@ -1133,11 +1333,11 @@ async function sendDashboard(env,threadId=null){
  }
  const d=await dashboardData(env);
  const state=dashboardStateJson(d);
- const r=await tgRaw(env,"sendWidget",{chat_id:OWNER_CHAT_ID,html:DASH_HTML,width:0,height:0,allow_queries:true,chat_data:state,caption:"📊 Bot dashboard",...(threadId?{message_thread_id:threadId}:{})});
+ const r=await tgRaw(env,"sendWidget",{chat_id:OWNER_CHAT_ID,html:DASH_HTML,width:0,height:0,allow_queries:true,chat_data:state,caption:T(d.language,"dashboard_title").replace(/<[^>]+>/g,""),...(threadId?{message_thread_id:threadId}:{})});
  if(r.ok&&r.result?.message_id){
    await setSetting(env,"dashboard_mode","widget").catch(()=>null);
    await setSetting(env,"dashboard_widget_message_id",String(r.result.message_id)).catch(()=>null);
-   await recordMessage(env,r.result.message_id,"assistant","📊 Bot dashboard (widget)",null,null,threadId);
+   await recordMessage(env,r.result.message_id,"assistant",T(d.language,"dashboard_title").replace(/<[^>]+>/g,"")+" (widget)",null,null,threadId);
    return {ok:true,mode:"widget",message_id:r.result.message_id};
  }
  // Production may still refuse widgets (INPUT_MEDIA_WIDGET_NOT_ALLOWED);
@@ -1188,17 +1388,35 @@ async function validateInitData(env,initData){
 }
 async function miniappState(env){
  const d=await dashboardData(env);
+ const lang=d.language||"en";
  const parallel=d.parallel_enabled;
  const tasks=await env.DB.prepare("SELECT u.update_id,u.status,u.task_title,u.current_stage,u.stage_detail,COALESCE(u.thread_id,0) session,t.name topic_name FROM updates u LEFT JOIN topics t ON t.thread_id=u.thread_id WHERE u.kind='task' AND "+openTaskClause().replaceAll("status","u.status").replaceAll("updated_at","u.updated_at")+" ORDER BY u.update_id ASC LIMIT 30").all().catch(()=>({results:[]}));
  const rems=await env.DB.prepare("SELECT id,kind,text,due_at FROM reminders WHERE status='pending' ORDER BY due_at ASC LIMIT 20").all().catch(()=>({results:[]}));
  const chks=await env.DB.prepare("SELECT id,title,items FROM checklists ORDER BY updated_at DESC LIMIT 10").all().catch(()=>({results:[]}));
- return {ok:true,dashboard:d,
-  tasks:(tasks.results||[]).map(r=>({update_id:r.update_id,status:r.status,title:r.task_title||"New task",stage:Math.max(1,Math.min(6,Number(r.current_stage)||3)),stage_label:PIPELINE[Math.max(0,Math.min(5,Number(r.current_stage)-1))],detail:r.stage_detail||"",session:parallel?Number(r.session):0,session_name:parallel?(r.topic_name||(Number(r.session)?"Unnamed thread":"General chat")):"General chat"})),
-  reminders:(rems.results||[]).map(r=>({id:r.id,kind:r.kind,text:String(r.text).slice(0,120),due:formatDateTime(Number(r.due_at))})),
+ return {ok:true,language:lang,dashboard:d,
+  // Ahead count computed live from each task's position in the open
+  // list (per session when parallel); stored stage_detail may carry a
+  // stale baked-in number and is never shown as-is for queue details.
+  tasks:(tasks.results||[]).map((r,i,all)=>{
+   const ahead=parallel?all.slice(0,i).filter(x=>Number(x.session)===Number(r.session)).length:i;
+   return {update_id:r.update_id,status:r.status,title:r.task_title||T(lang,"new_task"),stage:Math.max(1,Math.min(6,Number(r.current_stage)||3)),stage_label:pipelineFor(lang)[Math.max(0,Math.min(5,Number(r.current_stage)-1))],ahead,detail:isQueueDetail(r.stage_detail)?queueDetailText(lang,ahead,parallel):(r.stage_detail||""),session:parallel?Number(r.session):0,session_name:parallel?(r.topic_name||(Number(r.session)?T(lang,"unnamed_thread"):T(lang,"general_chat"))):T(lang,"general_chat")};
+  }),
+  reminders:(rems.results||[]).map(r=>({id:r.id,kind:r.kind,text:String(r.text).slice(0,120),due:formatDateTime(Number(r.due_at),lang)})),
   checklists:(chks.results||[]).map(r=>{let items=[];try{items=JSON.parse(r.items);}catch{}return {id:r.id,title:r.title,items:items.map(i=>({text:i.text,done:!!i.done}))};})};
 }
+const BOT_COMMANDS={
+ en:[["start","Open the main menu"],["help","Show help and quick commands"],["dashboard","Open the dashboard"],["status","Show bot status"],["queue","Show the task queue"],["channel","Channel posting"],["reminders","Show reminders"],["checklists","Show checklists"],["cancel","Cancel the latest task"]],
+ fa:[["start","باز کردن منوی اصلی"],["help","نمایش راهنما و فرمان‌های سریع"],["dashboard","باز کردن داشبورد"],["status","نمایش وضعیت بات"],["queue","نمایش صف تسک‌ها"],["channel","ارسال به کانال"],["reminders","نمایش یادآوری‌ها"],["checklists","نمایش چک‌لیست‌ها"],["cancel","لغو آخرین تسک"]],
+};
+async function setBotCommands(env,lang){
+ // Command-menu descriptions follow the UI language: set the default list
+ // (shown regardless of the client's language) plus the language variant.
+ const commands=(BOT_COMMANDS[lang]||BOT_COMMANDS.en).map(([command,description])=>({command,description}));
+ await tgRaw(env,"setMyCommands",{commands}).catch(()=>null);
+ await tgRaw(env,"setMyCommands",{commands,language_code:lang}).catch(()=>null);
+}
 async function setMiniappMenuButton(env,enabled){
- const menu_button=enabled?{type:"web_app",text:"Dashboard",web_app:{url:MINIAPP_URL}}:{type:"commands"};
+ const menu_button=enabled?{type:"web_app",text:T(await uiLang(env),"dashboard_menu_btn"),web_app:{url:MINIAPP_URL}}:{type:"commands"};
  return tgRaw(env,"setChatMenuButton",{chat_id:OWNER_CHAT_ID,menu_button});
 }
 async function handleMiniapp(request,env,url){
@@ -1216,6 +1434,14 @@ async function handleMiniapp(request,env,url){
    await ensureSchema(env);
    const action=url.pathname.slice("/miniapp/api/".length);
    if(action==="state")return json(await miniappState(env));
+   if(action==="set-language"){
+     const language=body.language==="fa"?"fa":body.language==="en"?"en":null;
+     if(!language)return json({ok:false,error:"bad_language"},400);
+     await setSetting(env,"ui_language",language);
+     await setBotCommands(env,language).catch(()=>null);
+     await setMiniappMenuButton(env,true).catch(()=>null);
+     return json({ok:true,language});
+   }
    if(action==="cancel-task"){
      const id=Number(body.update_id);if(!Number.isInteger(id))return json({ok:false,error:"bad_id"},400);
      await cancelTask(env,id,"Cancelled from the mini app; the task will stop at the first safe point");
@@ -1234,7 +1460,7 @@ async function handleMiniapp(request,env,url){
      if(action==="checklist-reset")items=items.map(i=>({...i,done:false}));
      else{const idx=Number(body.index);if(!items[idx])return json({ok:false,error:"bad_index"},400);items[idx].done=!items[idx].done;}
      await env.DB.prepare("UPDATE checklists SET items=?,updated_at=? WHERE id=?").bind(JSON.stringify(items),Date.now(),id).run();
-     if(row.message_id){const view=checklistView({...row,items:JSON.stringify(items)});await tg(env,"editMessageText",{chat_id:OWNER_CHAT_ID,message_id:row.message_id,parse_mode:"HTML",text:view.text,reply_markup:view.reply_markup,...(row.thread_id?{message_thread_id:row.thread_id}:{})}).catch(()=>null);}
+     if(row.message_id){const view=checklistView({...row,items:JSON.stringify(items)},await uiLang(env));await tg(env,"editMessageText",{chat_id:OWNER_CHAT_ID,message_id:row.message_id,parse_mode:"HTML",text:view.text,reply_markup:view.reply_markup,...(row.thread_id?{message_thread_id:row.thread_id}:{})}).catch(()=>null);}
      return json({ok:true});
    }
    return json({ok:false},404);
@@ -1402,6 +1628,7 @@ button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--turq);outl
 #err{display:none;position:fixed;top:calc(12px + env(safe-area-inset-top));inset-inline:14px;z-index:30;
   background:var(--red);color:#fff;border-radius:14px;padding:12px 16px;font-weight:700;font-size:13.5px;
   box-shadow:0 14px 34px -12px rgba(0,0,0,.45)}
+#lang-toggle{border:1px solid rgba(255,255,255,.45);background:rgba(255,255,255,.12);color:#fff;border-radius:999px;padding:6px 14px;font-size:13px;font-weight:700;cursor:pointer}
 #refresh{position:fixed;bottom:calc(16px + env(safe-area-inset-bottom));inset-inline:14px;z-index:20;
   display:flex;align-items:center;justify-content:center;gap:9px;min-height:54px;border:none;border-radius:18px;
   background:linear-gradient(135deg,var(--cobalt),var(--turq));color:#fff;font-size:15.5px;font-weight:800;
@@ -1438,10 +1665,11 @@ button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--turq);outl
   </svg>
   <div class="inner">
     <div>
-      <h1>Bot dashboard</h1>
-      <div class="sub">Muse control room</div>
+      <h1 id="ttl">Bot dashboard</h1>
+      <div class="sub" id="sub">Muse control room</div>
     </div>
-    <span class="live"><i></i>Live</span>
+    <span class="live" id="live"><i></i>Live</span>
+    <button id="lang-toggle" type="button" aria-label="Switch language">فارسی</button>
   </div>
 </header>
 <div id="err" role="alert"></div>
@@ -1451,7 +1679,7 @@ button:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--turq);outl
 </main>
 <button id="refresh" type="button">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
-  Refresh
+  <span id="refresh-label">Refresh</span>
 </button>
 <script>
 var tg=window.Telegram&&window.Telegram.WebApp;
@@ -1470,7 +1698,71 @@ applyTheme();
 if(tg&&tg.onEvent)tg.onEvent("themeChanged",applyTheme);
 function haptic(kind){try{if(tg&&tg.HapticFeedback){if(kind==="success"||kind==="error")tg.HapticFeedback.notificationOccurred(kind);else tg.HapticFeedback.impactOccurred(kind||"light");}}catch(e){}}
 function esc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
-function fmt(n){return n==null?"—":Number(n).toLocaleString("en-US");}
+function fmt(n){return n==null?"—":Number(n).toLocaleString(curLang==="fa"?"fa-IR":"en-US");}
+var I18N={
+en:{title:"Bot dashboard",sub:"Muse control room",live:"Live",refresh:"Refresh",toggle:"فارسی",
+ open:"Open tasks",done_today:"Done today",in_queue:"In queue",in_progress:"In progress",
+ working:"Muse is working on a task",waiting:"A task is waiting in the queue",calm:"Everything is calm and ready",
+ done_waiting:function(d,w){return fmt(d)+" tasks done today and "+fmt(w)+" in the queue.";},
+ worker_ai:"Worker AI ",live_draft:"Live draft ",parallel:"Parallel sessions ",on:"on",off:"off",
+ active_threads:"Active threads",active:"Active",waiting_badge:"Waiting",
+ thread_counts:function(a,b){return "In progress "+fmt(a)+" · in queue "+fmt(b);},
+ no_threads:"No active threads; the first message in a thread creates its own session.",
+ cap:function(n){return "Concurrency cap: "+fmt(n)+" threads";},
+ tasks:"Tasks",cancel:"Cancel",no_tasks:"No open tasks; whenever you send a message in the bot it shows up here live.",
+ usage:"Usage and limits",quota:"Muse weekly quota",pct_used:"% used",quota_unknown:"Muse weekly quota not fetched yet",
+ worker_req:"Worker requests today",of:function(n){return "of "+fmt(n);},
+ ai_calls:"AI calls today",queue_msgs:"Queue messages processed",worker_err:"Worker errors today",extra:"Extra Muse tokens",
+ usage_upd:function(v){return "Muse usage updated: "+v+" · Cloudflare usage is counted live by the Worker itself";},
+ just_now:"just now",min_ago:function(n){return fmt(n)+" min ago";},
+ channel:"Destination channel",members:function(n){return fmt(n)+" members";},connected:"Connected",
+ no_channel:"Destination channel is not set.",reminders:"Reminders",channel_post:"Channel post · ",
+ no_reminders:"Nothing scheduled; tell the bot 'remind me tomorrow at 9' and it will appear here.",
+ checklists:"Checklists",reset:"Reset",done_of:function(a,b){return fmt(a)+" of "+fmt(b)+" done";},
+ no_checklists:"No checklists; tell the bot 'checklist create: title | item 1, item 2' to manage them here.",
+ confirm_task:"Cancel this task?",confirm_reminder:"Cancel this reminder?",failed:"Failed: ",
+ access_title:"Access not verified",
+ access_body:"This page only opens from inside the bot, for the owner. Tap the Dashboard button next to the message box.",
+ step_of:function(a,b){return "Step "+fmt(a)+" of "+fmt(b);}},
+fa:{title:"داشبورد بات",sub:"اتاق کنترل Muse",live:"زنده",refresh:"تازه‌سازی",toggle:"English",
+ open:"تسک‌های باز",done_today:"انجام‌شده امروز",in_queue:"در صف",in_progress:"در حال انجام",
+ working:"Muse در حال انجام یک تسک است",waiting:"یک تسک در صف منتظر است",calm:"همه‌چیز آرام و آماده است",
+ done_waiting:function(d,w){return fmt(d)+" تسک امروز انجام شده و "+fmt(w)+" تسک در صف است.";},
+ worker_ai:"هوش مصنوعی ورکر ",live_draft:"درفت زنده ",parallel:"نشست‌های موازی ",on:"روشن",off:"خاموش",
+ active_threads:"موضوع‌های فعال",active:"فعال",waiting_badge:"منتظر",
+ thread_counts:function(a,b){return "در حال انجام "+fmt(a)+" · در صف "+fmt(b);},
+ no_threads:"موضوع فعالی نیست؛ اولین پیام در یک موضوع نشست خودش را می‌سازد.",
+ cap:function(n){return "سقف هم‌زمانی: "+fmt(n)+" موضوع";},
+ tasks:"تسک‌ها",cancel:"لغو",no_tasks:"تسک بازی نیست؛ هر وقت در بات پیام بفرستید زنده اینجا دیده می‌شود.",
+ usage:"مصرف و سقف‌ها",quota:"سهمیه هفتگی Muse",pct_used:"٪ مصرف شده",quota_unknown:"سهمیه هفتگی Muse هنوز گرفته نشده است",
+ worker_req:"درخواست‌های ورکر امروز",of:function(n){return "از "+fmt(n);},
+ ai_calls:"تماس‌های هوش مصنوعی امروز",queue_msgs:"پیام‌های صف پردازش‌شده",worker_err:"خطاهای ورکر امروز",extra:"توکن اضافه Muse",
+ usage_upd:function(v){return "مصرف Muse به‌روز شد: "+v+" · مصرف Cloudflare را خود ورکر زنده می‌شمارد";},
+ just_now:"همین حالا",min_ago:function(n){return fmt(n)+" دقیقه پیش";},
+ channel:"کانال مقصد",members:function(n){return fmt(n)+" عضو";},connected:"متصل",
+ no_channel:"کانال مقصد تنظیم نشده است.",reminders:"یادآوری‌ها",channel_post:"پست کانال · ",
+ no_reminders:"چیزی زمان‌بندی نشده است؛ به بات بگویید «فردا ساعت ۹ یادم بنداز» تا اینجا دیده شود.",
+ checklists:"چک‌لیست‌ها",reset:"بازنشانی",done_of:function(a,b){return fmt(a)+" از "+fmt(b)+" انجام شده";},
+ no_checklists:"چک‌لیستی نیست؛ به بات بگویید «checklist create: عنوان | مورد ۱، مورد ۲» تا اینجا مدیریتشان کنید.",
+ confirm_task:"این تسک لغو شود؟",confirm_reminder:"این یادآوری لغو شود؟",failed:"ناموفق: ",
+ access_title:"دسترسی تأیید نشد",
+ access_body:"این صفحه فقط از داخل بات و برای مالک باز می‌شود. روی دکمه داشبورد کنار کادر پیام بزنید.",
+ step_of:function(a,b){return "مرحله "+fmt(a)+" از "+fmt(b);}}
+};
+var curLang="en";
+function L(){return I18N[curLang]||I18N.en;}
+function applyLang(lang){
+  curLang=lang==="fa"?"fa":"en";
+  document.documentElement.lang=curLang;
+  document.documentElement.dir=curLang==="fa"?"rtl":"ltr";
+  document.title=L().title;
+  var t=document.getElementById("ttl");if(t)t.textContent=L().title;
+  var sb=document.getElementById("sub");if(sb)sb.textContent=L().sub;
+  var lv=document.getElementById("live");if(lv)lv.innerHTML="<i></i>"+L().live;
+  var rf=document.getElementById("refresh-label");if(rf)rf.textContent=L().refresh;
+  var tg2=document.getElementById("lang-toggle");if(tg2)tg2.textContent=L().toggle;
+}
+
 var ICON={
   open:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M18.4 5.6l-2.2 2.2M7.8 16.2l-2.2 2.2"/><circle cx="12" cy="12" r="3.2"/></svg>',
   done:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.4 2.4 2.4 4.6-5"/></svg>',
@@ -1486,12 +1778,11 @@ function medal(open,done){
     pts+=(50+r*Math.cos(a)).toFixed(1)+","+(50+r*Math.sin(a)).toFixed(1)+" ";}
   return '<div class="medal"><svg viewBox="0 0 100 100" aria-hidden="true">'
     +'<polygon points="'+pts+'" fill="color-mix(in srgb,var(--turq) 14%,transparent)" stroke="var(--turq)" stroke-width="1.6" stroke-linejoin="round"/>'
-    +'<rect x="29" y="29" width="42" height="42" fill="none" stroke="var(--gold)" stroke-width="1.3"/>'
     +'<rect x="29" y="29" width="42" height="42" transform="rotate(45 50 50)" fill="none" stroke="var(--cobalt)" stroke-width="1.1" opacity=".65"/>'
-    +'</svg><div class="core"><b>'+fmt(open)+'</b><span>Open tasks</span></div></div>';
+    +'</svg><div class="core"><b>'+fmt(open)+'</b><span>'+L().open+'</span></div></div>';
 }
 function stages(t){
-  var h='<div class="stages" aria-label="Step '+fmt(t.stage)+' of '+fmt(6)+'">';
+  var h='<div class="stages" aria-label="'+L().step_of(t.stage,6)+'">';
   for(var i=1;i<=6;i++)h+='<i class="'+(i<t.stage?"done":i===t.stage?"now":"")+'"></i>';
   return h+'<span>'+esc(t.stage_label)+'</span></div>';
 }
@@ -1520,39 +1811,40 @@ function confirmDo(msg,fn){
 }
 async function act(action,extra){
   try{await api(action,extra);haptic("success");await load();}
-  catch(e){haptic("error");showErr("Failed: "+e.message);}
+  catch(e){haptic("error");showErr(L().failed+e.message);}
 }
 function showErr(m){var e=document.getElementById("err");e.textContent=m;e.style.display="block";setTimeout(function(){e.style.display="none";},4000);}
 var firstRender=true;
 function render(s){
+  applyLang(s.language||(s.dashboard&&s.dashboard.language)||"en");
   var d=s.dashboard,u=d.usage||{},mu=u.muse||{},cu=u.cloudflare||{};
   var delay=firstRender?0:0;
   function rv(){return firstRender?' class="reveal" style="animation-delay:'+(delay+=70)+'ms"':"";}
-  var health=d.processing>0?"Muse is working on a task":d.open>0?"A task is waiting in the queue":"Everything is calm and ready";
+  var health=d.processing>0?L().working:d.open>0?L().waiting:L().calm;
   var h='<section class="hero"'+(firstRender?' style="animation:rise .55s cubic-bezier(.22,1,.36,1) both"':"")+'>'
     +medal(d.open,d.done_today)
     +'<div class="facts"><div class="big">'+health+'</div>'
-    +'<div class="small">'+fmt(d.done_today)+' tasks done today and '+fmt(d.waiting)+' in the queue.</div>'
+    +'<div class="small">'+L().done_waiting(d.done_today,d.waiting)+'</div>'
     +'<div class="chiprow">'
-    +'<span class="chip'+(d.ai_enabled?" on":"")+'"><i></i>Worker AI '+(d.ai_enabled?"on":"off")+'</span>'
-    +'<span class="chip'+(d.draft_enabled?" on":"")+'"><i></i>Live draft '+(d.draft_enabled?"on":"off")+'</span>'
-    +'<span class="chip'+(d.parallel_enabled?" on":"")+'"><i></i>Parallel sessions '+(d.parallel_enabled?"on":"off")+'</span>'
+    +'<span class="chip'+(d.ai_enabled?" on":"")+'"><i></i>'+L().worker_ai+(d.ai_enabled?L().on:L().off)+'</span>'
+    +'<span class="chip'+(d.draft_enabled?" on":"")+'"><i></i>'+L().live_draft+(d.draft_enabled?L().on:L().off)+'</span>'
+    +'<span class="chip'+(d.parallel_enabled?" on":"")+'"><i></i>'+L().parallel+(d.parallel_enabled?L().on:L().off)+'</span>'
     +'</div></div></section>';
   h+='<div class="tiles">'
-    +'<div class="tile"><div class="ic">'+ICON.open+'</div><div class="num">'+fmt(d.open)+'</div><div class="lbl">Open tasks</div></div>'
-    +'<div class="tile"><div class="ic">'+ICON.done+'</div><div class="num">'+fmt(d.done_today)+'</div><div class="lbl">Done today</div></div>'
-    +'<div class="tile"><div class="ic">'+ICON.queue+'</div><div class="num">'+fmt(d.waiting)+'</div><div class="lbl">In queue</div></div>'
-    +'<div class="tile"><div class="ic">'+ICON.run+'</div><div class="num">'+fmt(d.processing)+'</div><div class="lbl">In progress</div></div></div>';
-  if(d.parallel_enabled){h+='<section class="sec"'+rv()+'>'+secHead("Active threads",d.sessions.sessions.length)+'<div class="panel">';
+    +'<div class="tile"><div class="ic">'+ICON.open+'</div><div class="num">'+fmt(d.open)+'</div><div class="lbl">'+L().open+'</div></div>'
+    +'<div class="tile"><div class="ic">'+ICON.done+'</div><div class="num">'+fmt(d.done_today)+'</div><div class="lbl">'+L().done_today+'</div></div>'
+    +'<div class="tile"><div class="ic">'+ICON.queue+'</div><div class="num">'+fmt(d.waiting)+'</div><div class="lbl">'+L().in_queue+'</div></div>'
+    +'<div class="tile"><div class="ic">'+ICON.run+'</div><div class="num">'+fmt(d.processing)+'</div><div class="lbl">'+L().in_progress+'</div></div></div>';
+  if(d.parallel_enabled){h+='<section class="sec"'+rv()+'>'+secHead(L().active_threads,d.sessions.sessions.length)+'<div class="panel">';
   if(d.sessions.sessions.length){
     d.sessions.sessions.forEach(function(x){
       h+='<div class="row"><div class="grow"><div class="title">'+esc(x.name)+'</div>'
-        +'<div class="muted">In progress '+fmt(x.processing)+' · in queue '+fmt(x.queued)+'</div></div>'
-        +(x.processing>0?'<span class="badge"><i></i>Active</span>':'<span class="badge wait"><i></i>Waiting</span>')+'</div>';
+        +'<div class="muted">'+L().thread_counts(x.processing,x.queued)+'</div></div>'
+        +(x.processing>0?'<span class="badge"><i></i>'+L().active+'</span>':'<span class="badge wait"><i></i>'+L().waiting_badge+'</span>')+'</div>';
     });
-  }else h+=emptyState("No active threads; the first message in a thread creates its own session.");
-  h+='<div class="muted" style="padding:11px 0">Concurrency cap: '+fmt(d.sessions.cap)+' threads</div></div></section>';}
-  h+='<section class="sec"'+rv()+'>'+secHead("Tasks",s.tasks.length)+'<div class="panel">';
+  }else h+=emptyState(L().no_threads);
+  h+='<div class="muted" style="padding:11px 0">'+L().cap(d.sessions.cap)+'</div></div></section>';}
+  h+='<section class="sec"'+rv()+'>'+secHead(L().tasks,s.tasks.length)+'<div class="panel">';
   if(s.tasks.length){
     s.tasks.forEach(function(t){
       var running=t.status==="processing_local"||t.status==="processing";
@@ -1560,63 +1852,63 @@ function render(s){
         +'<div class="muted">'+esc(t.session_name)+'</div>'+stages(t)
         +(t.detail?'<div class="muted" style="margin-top:5px">'+esc(t.detail)+'</div>':'')+'</div>'
         +'<div style="display:flex;flex-direction:column;gap:8px;align-items:flex-end">'
-        +'<span class="badge'+(running?"":" wait")+'"><i></i>'+(running?"In progress":"In queue")+'</span>'
-        +'<button class="btn danger" data-cancel="'+t.update_id+'">Cancel</button></div></div>';
+        +'<span class="badge'+(running?"":" wait")+'"><i></i>'+(running?L().in_progress:L().in_queue)+'</span>'
+        +'<button class="btn danger" data-cancel="'+t.update_id+'">'+L().cancel+'</button></div></div>';
     });
-  }else h+=emptyState("No open tasks; whenever you send a message in the bot it shows up here live.");
+  }else h+=emptyState(L().no_tasks);
   h+='</div></section>';
-  h+='<section class="sec"'+rv()+'>'+secHead("Usage and limits")+'<div class="panel">';
+  h+='<section class="sec"'+rv()+'>'+secHead(L().usage)+'<div class="panel">';
   if(mu.weekly_used_pct!=null){
-    h+=meter("Muse weekly quota",fmt(mu.weekly_used_pct)+' <small>% used</small>',mu.weekly_used_pct);
-  }else h+='<div class="meter"><div class="muted">Muse weekly quota not fetched yet</div></div>';
-  h+=meter("Worker requests today",fmt(cu.worker_requests)+' <small>of '+fmt(100000)+'</small>',(cu.worker_requests||0)/1000);
+    h+=meter(L().quota,fmt(mu.weekly_used_pct)+' <small>'+L().pct_used+'</small>',mu.weekly_used_pct);
+  }else h+='<div class="meter"><div class="muted">'+L().quota_unknown+'</div></div>';
+  h+=meter(L().worker_req,fmt(cu.worker_requests)+' <small>'+L().of(100000)+'</small>',(cu.worker_requests||0)/1000);
   h+='<div class="kv">'
-    +'<div class="cell"><b>'+fmt(cu.ai_calls)+'</b><span>AI calls today</span></div>'
-    +'<div class="cell"><b>'+fmt(cu.queue_messages)+'</b><span>Queue messages processed</span></div>'
-    +'<div class="cell"><b>'+fmt(cu.worker_errors)+'</b><span>Worker errors today</span></div>'
-    +'<div class="cell"><b>'+(mu.extra_left?esc(mu.extra_left):"—")+'</b><span>Extra Muse tokens</span></div>'
+    +'<div class="cell"><b>'+fmt(cu.ai_calls)+'</b><span>'+L().ai_calls+'</span></div>'
+    +'<div class="cell"><b>'+fmt(cu.queue_messages)+'</b><span>'+L().queue_msgs+'</span></div>'
+    +'<div class="cell"><b>'+fmt(cu.worker_errors)+'</b><span>'+L().worker_err+'</span></div>'
+    +'<div class="cell"><b>'+(mu.extra_left?esc(mu.extra_left):"—")+'</b><span>'+L().extra+'</span></div>'
     +'</div>';
-  if(u.age_min!=null)h+='<div class="muted" style="padding-bottom:13px">Muse usage updated: '+(u.age_min===0?"just now":fmt(u.age_min)+" min ago")+' · Cloudflare usage is counted live by the Worker itself</div>';
+  if(u.age_min!=null)h+='<div class="muted" style="padding-bottom:13px">'+L().usage_upd(u.age_min===0?L().just_now:L().min_ago(u.age_min))+'</div>';
   h+='</div></section>';
-  h+='<section class="sec"'+rv()+'>'+secHead("Destination channel")+'<div class="panel">';
+  h+='<section class="sec"'+rv()+'>'+secHead(L().channel)+'<div class="panel">';
   if(d.channel){
     h+='<div class="chan"><div class="avatar">'+ICON.chan+'</div><div class="grow">'
       +'<div class="title">@'+esc(d.channel)+'</div>'
-      +(d.members!=null?'<div class="muted">'+fmt(d.members)+' members</div>':"")
-      +'</div><span class="badge"><i></i>Connected</span></div>';
-  }else h+=emptyState("Destination channel is not set.");
+      +(d.members!=null?'<div class="muted">'+L().members(d.members)+'</div>':"")
+      +'</div><span class="badge"><i></i>'+L().connected+'</span></div>';
+  }else h+=emptyState(L().no_channel);
   h+='</div></section>';
-  h+='<section class="sec"'+rv()+'>'+secHead("Reminders",s.reminders.length)+'<div class="panel">';
+  h+='<section class="sec"'+rv()+'>'+secHead(L().reminders,s.reminders.length)+'<div class="panel">';
   if(s.reminders.length){
     s.reminders.forEach(function(r){
       h+='<div class="row"><div class="grow"><div class="title">'+esc(r.text)+'</div>'
-        +'<div class="muted">'+(r.kind==="channel_post"?"Channel post · ":"")+esc(r.due)+'</div></div>'
-        +'<button class="btn danger" data-rem="'+r.id+'">Cancel</button></div>';
+        +'<div class="muted">'+(r.kind==="channel_post"?L().channel_post:"")+esc(r.due)+'</div></div>'
+        +'<button class="btn danger" data-rem="'+r.id+'">'+L().cancel+'</button></div>';
     });
-  }else h+=emptyState("Nothing scheduled; tell the bot 'remind me tomorrow at 9' and it will appear here.");
+  }else h+=emptyState(L().no_reminders);
   h+='</div></section>';
-  h+='<section class="sec"'+rv()+'>'+secHead("Checklists",s.checklists.length)+'<div class="panel">';
+  h+='<section class="sec"'+rv()+'>'+secHead(L().checklists,s.checklists.length)+'<div class="panel">';
   if(s.checklists.length){
     s.checklists.forEach(function(c){
       var done=c.items.filter(function(i){return i.done;}).length;
       var pct=c.items.length?Math.round(done*100/c.items.length):0;
       h+='<div class="row" style="border-bottom:none;padding-bottom:4px"><div class="grow"><span class="title">'+esc(c.title)+'</span> '
-        +'<span class="muted">'+fmt(done)+' of '+fmt(c.items.length)+' done</span></div>'
-        +'<button class="btn ghost" data-chkreset="'+c.id+'">Reset</button></div>'
+        +'<span class="muted">'+L().done_of(done,c.items.length)+'</span></div>'
+        +'<button class="btn ghost" data-chkreset="'+c.id+'">'+L().reset+'</button></div>'
         +'<div class="prog"><i style="width:'+pct+'%"></i></div>';
       c.items.forEach(function(i,idx){
         h+='<div class="chk'+(i.done?" done":"")+'" data-chk="'+c.id+'" data-idx="'+idx+'" role="checkbox" aria-checked="'+(i.done?"true":"false")+'" tabindex="0">'
           +'<span class="box">'+ICON.check+'</span><span class="txt">'+esc(i.text)+'</span></div>';
       });
     });
-  }else h+=emptyState("No checklists; tell the bot 'checklist create: title | item 1, item 2' to manage them here.");
+  }else h+=emptyState(L().no_checklists);
   h+='</div></section>';
   document.getElementById("app").innerHTML=h;
   requestAnimationFrame(function(){
     document.querySelectorAll(".bar i[data-w]").forEach(function(el){el.style.width=el.dataset.w+"%";});
   });
-  document.querySelectorAll("[data-cancel]").forEach(function(b){b.addEventListener("click",function(){haptic("medium");confirmDo("Cancel this task?",function(){act("cancel-task",{update_id:Number(b.dataset.cancel)});});});});
-  document.querySelectorAll("[data-rem]").forEach(function(b){b.addEventListener("click",function(){haptic("medium");confirmDo("Cancel this reminder?",function(){act("reminder-cancel",{id:Number(b.dataset.rem)});});});});
+  document.querySelectorAll("[data-cancel]").forEach(function(b){b.addEventListener("click",function(){haptic("medium");confirmDo(L().confirm_task,function(){act("cancel-task",{update_id:Number(b.dataset.cancel)});});});});
+  document.querySelectorAll("[data-rem]").forEach(function(b){b.addEventListener("click",function(){haptic("medium");confirmDo(L().confirm_reminder,function(){act("reminder-cancel",{id:Number(b.dataset.rem)});});});});
   document.querySelectorAll("[data-chk]").forEach(function(el){
     function go(){haptic("light");act("checklist-toggle",{id:Number(el.dataset.chk),index:Number(el.dataset.idx)});}
     el.addEventListener("click",go);
@@ -1634,12 +1926,18 @@ async function load(manual){
   catch(e){
     document.getElementById("app").innerHTML='<section class="sec"><div class="panel">'
       +'<div class="empty"><span style="color:var(--gold)">'+ICON.star+'</span>'
-      +'<div class="title" style="color:var(--ink)">Access not verified</div>'
-      +'<div>This page only opens from inside the bot, for the owner. Tap the Dashboard button next to the message box.</div>'
+      +'<div class="title" style="color:var(--ink)">'+L().access_title+'</div>'
+      +'<div>'+L().access_body+'</div>'
       +'</div></div></section>';
   }finally{loading=false;btn.classList.remove("spin");}
 }
 document.getElementById("refresh").addEventListener("click",function(){load(true);});
+document.getElementById("lang-toggle").addEventListener("click",async function(){
+  var next=curLang==="fa"?"en":"fa";
+  try{await api("set-language",{language:next});haptic("success");applyLang(next);await load();}
+  catch(e){haptic("error");showErr(L().failed+e.message);}
+});
+applyLang("en");
 load();
 setInterval(function(){if(!document.hidden)load();},15000);
 </script>
@@ -1653,8 +1951,9 @@ async function handleQuick(env,text,threadId=null){
  if(cmd==="/help"){await showPage(env,"help",[],null,threadId);return true;}
  if(cmd==="/dashboard"){await sendDashboard(env,threadId);return true;}
  if(cmd==="/app"){
-   if(await miniappEnabled(env))await sendOwner(env,"📊 <b>Dashboard mini app</b>\n"+SEP+"\nOpen the bot dashboard and controls from the button below; the Dashboard button next to the message box is always there too.",{reply_markup:{inline_keyboard:[[{text:"📊 Open dashboard",web_app:{url:MINIAPP_URL}}]]},...(threadId?{message_thread_id:threadId}:{})});
-   else await sendOwner(env,"The mini app is currently off; the text dashboard works with /dashboard.",{...(threadId?{message_thread_id:threadId}:{})});
+   const lang=await uiLang(env);
+   if(await miniappEnabled(env))await sendOwner(env,T(lang,"app_title")+"\n"+SEP+"\n"+T(lang,"app_body"),{reply_markup:{inline_keyboard:[[{text:T(lang,"open_dashboard"),web_app:{url:MINIAPP_URL}}]]},...(threadId?{message_thread_id:threadId}:{})});
+   else await sendOwner(env,T(lang,"app_off"),{...(threadId?{message_thread_id:threadId}:{})});
    return true;
  }
  if(cmd==="/status"){await showPage(env,"status",[],null,threadId);return true;}
@@ -1665,9 +1964,10 @@ async function handleQuick(env,text,threadId=null){
  if(cmd==="/topics"){threadId=await effThread(env,threadId);await ensureTopics(env);await showPage(env,"topics",[],null,threadId);return true;}
  if(cmd==="/cancel"){
    const row=await env.DB.prepare(threadId?"SELECT update_id,status,status_message_id FROM updates WHERE kind='task' AND status IN ('received','ready','queued_local','processing','processing_local') AND COALESCE(thread_id,0)=COALESCE(?,0) ORDER BY update_id DESC LIMIT 1":"SELECT update_id,status,status_message_id FROM updates WHERE kind='task' AND status IN ('received','ready','queued_local','processing','processing_local') ORDER BY update_id DESC LIMIT 1").bind(...(threadId?[threadId]:[])).first();
-   if(!row){await sendOwner(env,`🕊️ <b>No active task</b>\n${SEP}\nThere is nothing to cancel.`,{...(threadId?{message_thread_id:threadId}:{})});return true;}
+   const lang=await uiLang(env);
+   if(!row){await sendOwner(env,T(lang,"no_active_task",{sep:SEP}),{...(threadId?{message_thread_id:threadId}:{})});return true;}
    await cancelTask(env,row.update_id,"Cancellation requested; the task will stop at the first safe point");
-   await sendOwner(env,`🛑 <b>Cancellation recorded</b>\n${SEP}\nThe latest task will stop at the first safe point.`,{...(threadId?{message_thread_id:threadId}:{})});
+   await sendOwner(env,T(lang,"cancellation_recorded",{sep:SEP}),{...(threadId?{message_thread_id:threadId}:{})});
    return true;
  }
  return false;
@@ -1709,12 +2009,13 @@ async function ensureStatusNotification(env,id){
  const ownerMsg=await env.DB.prepare("SELECT message_id FROM bot_messages WHERE update_id=? AND role='owner' ORDER BY message_id DESC LIMIT 1").bind(id).first().catch(()=>null);
  row.thread_id=await effThread(env,row.thread_id||null);
  const stage=Math.max(3,Math.min(6,Number(row.current_stage)||4));
- const text=compactStatusText(row.task_title||"",stage,row.stage_detail||"Message received and being transferred to Muse");
- let sent=await sendOwner(env,text,{...(ownerMsg?.message_id>0?{reply_parameters:{message_id:ownerMsg.message_id}}:{}),reply_markup:buttons(id,false),...(row.thread_id?{message_thread_id:row.thread_id}:{})});
- if(!sent?.message_id)sent=await sendOwner(env,text,{reply_markup:buttons(id,false),...(row.thread_id?{message_thread_id:row.thread_id}:{})});
- if(!sent?.message_id&&row.thread_id)sent=await sendOwner(env,text,{reply_markup:buttons(id,false)});
+ const lang=await uiLang(env);
+ const text=compactStatusText(row.task_title||"",stage,await liveDetail(env,id,row.thread_id,row.stage_detail||pipelineFor(lang)[2],lang),lang);
+ let sent=await sendOwner(env,text,{...(ownerMsg?.message_id>0?{reply_parameters:{message_id:ownerMsg.message_id}}:{}),reply_markup:buttons(id,false,lang),...(row.thread_id?{message_thread_id:row.thread_id}:{})});
+ if(!sent?.message_id)sent=await sendOwner(env,text,{reply_markup:buttons(id,false,lang),...(row.thread_id?{message_thread_id:row.thread_id}:{})});
+ if(!sent?.message_id&&row.thread_id)sent=await sendOwner(env,text,{reply_markup:buttons(id,false,lang)});
  if(sent?.message_id){
-   await env.DB.prepare("UPDATE updates SET status_message_id=?,status_sig=?,status_edits=0,updated_at=? WHERE update_id=?").bind(sent.message_id,sig(text,buttons(id,false)),Date.now(),id).run().catch(()=>null);
+   await env.DB.prepare("UPDATE updates SET status_message_id=?,status_sig=?,status_edits=0,updated_at=? WHERE update_id=?").bind(sent.message_id,sig(text,buttons(id,false,lang)),Date.now(),id).run().catch(()=>null);
    await sendDraft(env,id,"");
    return sent.message_id;
  }
@@ -1757,17 +2058,20 @@ async function enqueue(env,update,kind,opts={}){
      ?await env.DB.prepare("SELECT COUNT(*) c FROM updates WHERE kind='task' AND "+openTaskClause()+" AND update_id<? AND COALESCE(thread_id,0)=COALESCE(?,0)").bind(update.update_id,threadId).first()
      :await env.DB.prepare("SELECT COUNT(*) c FROM updates WHERE kind='task' AND "+openTaskClause()+" AND update_id<?").bind(update.update_id).first();
    const ahead=Number(aheadRow?.c||0);
-   const detail=ahead===0?"Message received and being transferred to Muse":(parallel?`In this thread queue; ${ahead} task(s) ahead`:`In queue; ${ahead} task(s) ahead`);
+   // Stored without the ahead count: displays recompute it live, so a
+   // number baked in here would go stale as the queue drains.
+   const detail=ahead===0?"Message received and being transferred to Muse":(parallel?"In this thread queue":"In queue");
    await env.DB.prepare("UPDATE updates SET stage_detail=?,updated_at=? WHERE update_id=?").bind(detail,Date.now(),update.update_id).run();
    // One notification per active session: a task queued behind another
    // task in the same session stays silent (seen reaction only) until
    // the processor picks it up and Muse wakes for it.
    if(ahead===0){ // queued task stays silent until pickup, both modes (owner rule)
-     let sent=await sendOwner(env,compactStatusText(instantTitle,3,detail),{reply_parameters:m.message_id?{message_id:m.message_id}:undefined,reply_markup:buttons(update.update_id,false),...(threadId?{message_thread_id:threadId}:{})});
-     if(!sent?.message_id)sent=await sendOwner(env,compactStatusText(instantTitle,3,detail),{reply_markup:buttons(update.update_id,false),...(threadId?{message_thread_id:threadId}:{})});
-     if(!sent?.message_id&&threadId)sent=await sendOwner(env,compactStatusText(instantTitle,3,detail),{reply_markup:buttons(update.update_id,false)});
+     const lang=await uiLang(env);
+     let sent=await sendOwner(env,compactStatusText(instantTitle,3,detail,lang),{reply_parameters:m.message_id?{message_id:m.message_id}:undefined,reply_markup:buttons(update.update_id,false,lang),...(threadId?{message_thread_id:threadId}:{})});
+     if(!sent?.message_id)sent=await sendOwner(env,compactStatusText(instantTitle,3,detail,lang),{reply_markup:buttons(update.update_id,false,lang),...(threadId?{message_thread_id:threadId}:{})});
+     if(!sent?.message_id&&threadId)sent=await sendOwner(env,compactStatusText(instantTitle,3,detail,lang),{reply_markup:buttons(update.update_id,false,lang)});
      statusMessageId=sent?.message_id||null;
-     if(statusMessageId)await env.DB.prepare("UPDATE updates SET status_message_id=?,status_sig=?,status_edits=0,updated_at=? WHERE update_id=?").bind(statusMessageId,sig(compactStatusText(instantTitle,3,detail),buttons(update.update_id,false)),Date.now(),update.update_id).run().catch(async()=>{await env.DB.prepare("UPDATE updates SET status_message_id=?,updated_at=? WHERE update_id=?").bind(statusMessageId,Date.now(),update.update_id).run();});
+     if(statusMessageId)await env.DB.prepare("UPDATE updates SET status_message_id=?,status_sig=?,status_edits=0,updated_at=? WHERE update_id=?").bind(statusMessageId,sig(compactStatusText(instantTitle,3,detail,lang),buttons(update.update_id,false,lang)),Date.now(),update.update_id).run().catch(async()=>{await env.DB.prepare("UPDATE updates SET status_message_id=?,updated_at=? WHERE update_id=?").bind(statusMessageId,Date.now(),update.update_id).run();});
      await sendDraft(env,update.update_id,"");
    }
  }
@@ -1785,20 +2089,31 @@ async function handleCallback(env,update){
  if(cb.message&&!await parallelEnabled(env))cb.message.message_thread_id=null;
  const isNav=/^(nav|menu):/.test(data);
  if(!isNav)await tg(env,"answerCallbackQuery",{callback_query_id:cb.id});
+ const langCb=data.match(/^lang:(fa|en):(home|status|queue|channel|reminders|topics|checklists|dashboard|help):([a-z.]*)$/);
+ if(langCb){
+   await ensureSchema(env);
+   await setSetting(env,"ui_language",langCb[1]);
+   await setBotCommands(env,langCb[1]).catch(()=>null);
+   await setMiniappMenuButton(env,await miniappEnabled(env)).catch(()=>null);
+   const stack=langCb[3]?langCb[3].split(".").filter(x=>["home","status","queue","channel","reminders","topics","checklists","dashboard","help"].includes(x)):[];
+   const r=await showPage(env,langCb[2],stack,cb.message?.message_id||null);
+   await tg(env,"answerCallbackQuery",{callback_query_id:cb.id,...(r?.unchanged?{text:T(langCb[1],"nothing_changed")}:{})});
+   return;
+ }
  const nav=data.match(/^nav:(home|status|queue|channel|reminders|topics|checklists|dashboard|help|back|cancel-last):([a-z.]*)$/);
  const legacy=data.match(/^menu:(status|queue|channel|help)$/);
  if(nav||legacy){
    const messageId=cb.message?.message_id||null;
-   if(legacy){const r=await showPage(env,legacy[1],["home"],messageId);await tg(env,"answerCallbackQuery",{callback_query_id:cb.id,...(r?.unchanged?{text:"Nothing changed"}:{})});return;}
+   if(legacy){const r=await showPage(env,legacy[1],["home"],messageId);await tg(env,"answerCallbackQuery",{callback_query_id:cb.id,...(r?.unchanged?{text:T(await uiLang(env),"nothing_changed")}:{})});return;}
    const stack=nav[2]?nav[2].split(".").filter(x=>["home","status","queue","channel","reminders","topics","checklists","dashboard","help"].includes(x)):[];
-   if(nav[1]==="back"){const target=stack.pop()||"home";const r=await showPage(env,target,stack,messageId);await tg(env,"answerCallbackQuery",{callback_query_id:cb.id,...(r?.unchanged?{text:"Nothing changed"}:{})});return;}
+   if(nav[1]==="back"){const target=stack.pop()||"home";const r=await showPage(env,target,stack,messageId);await tg(env,"answerCallbackQuery",{callback_query_id:cb.id,...(r?.unchanged?{text:T(await uiLang(env),"nothing_changed")}:{})});return;}
    if(nav[1]==="cancel-last"){
      const _tid=cb.message?.message_thread_id||null;
      const row=await env.DB.prepare(_tid?"SELECT update_id,status,status_message_id FROM updates WHERE kind='task' AND status IN ('received','ready','queued_local','processing','processing_local') AND COALESCE(thread_id,0)=COALESCE(?,0) ORDER BY update_id DESC LIMIT 1":"SELECT update_id,status,status_message_id FROM updates WHERE kind='task' AND status IN ('received','ready','queued_local','processing','processing_local') ORDER BY update_id DESC LIMIT 1").bind(...(_tid?[_tid]:[])).first();
      if(row)await cancelTask(env,row.update_id,"Cancellation requested; the task will stop at the first safe point");
-     const r=await showPage(env,"queue",stack,messageId);await tg(env,"answerCallbackQuery",{callback_query_id:cb.id,...(r?.unchanged?{text:"Nothing changed"}:{})});return;
+     const r=await showPage(env,"queue",stack,messageId);await tg(env,"answerCallbackQuery",{callback_query_id:cb.id,...(r?.unchanged?{text:T(await uiLang(env),"nothing_changed")}:{})});return;
    }
-   const r=await showPage(env,nav[1],stack,messageId);await tg(env,"answerCallbackQuery",{callback_query_id:cb.id,...(r?.unchanged?{text:"Nothing changed"}:{})});return;
+   const r=await showPage(env,nav[1],stack,messageId);await tg(env,"answerCallbackQuery",{callback_query_id:cb.id,...(r?.unchanged?{text:T(await uiLang(env),"nothing_changed")}:{})});return;
  }
  const threadId=cb.message?.message_thread_id||null;
  const routerAgent=data.match(/^routeragent:(\d+)$/);
@@ -1809,7 +2124,7 @@ async function handleCallback(env,update){
  if(data==="act:copy"){
    const t=cb.message?.text||cb.message?.caption||"";
    if(t)await sendOwner(env,`<code>${esc(t.slice(0,4000))}</code>`,{...(threadId?{message_thread_id:threadId}:{})});
-   await tg(env,"answerCallbackQuery",{callback_query_id:cb.id,text:"Full text sent for copying"});
+   await tg(env,"answerCallbackQuery",{callback_query_id:cb.id,text:T(await uiLang(env),"full_text_copy")});
    return;
  }
  const rem=data.match(/^remcancel:(\d+)$/);
@@ -1817,7 +2132,7 @@ async function handleCallback(env,update){
    await ensureSchema(env);
    await env.DB.prepare("UPDATE reminders SET status='cancelled' WHERE id=? AND status='pending'").bind(Number(rem[1])).run();
    const r=await showPage(env,"reminders",["home"],cb.message?.message_id||null);
-   await tg(env,"answerCallbackQuery",{callback_query_id:cb.id,text:"Cancelled"});
+   await tg(env,"answerCallbackQuery",{callback_query_id:cb.id,text:T(await uiLang(env),"cancelled_toast")});
    return;
  }
  const chk=data.match(/^chk:(\d+):(\d+)$/);
@@ -1828,11 +2143,11 @@ async function handleCallback(env,update){
    await ensureSchema(env);
    const cid=Number((chk||chkReset||chkDel||chkShow)[1]);
    const row=await env.DB.prepare("SELECT * FROM checklists WHERE id=?").bind(cid).first();
-   if(!row){await tg(env,"answerCallbackQuery",{callback_query_id:cb.id,text:"Checklist not found"});return;}
+   if(!row){await tg(env,"answerCallbackQuery",{callback_query_id:cb.id,text:T(await uiLang(env),"checklist_not_found")});return;}
    if(chkDel){
      await env.DB.prepare("DELETE FROM checklists WHERE id=?").bind(cid).run();
      if(cb.message?.message_id)await tg(env,"deleteMessage",{chat_id:OWNER_CHAT_ID,message_id:cb.message.message_id});
-     await tg(env,"answerCallbackQuery",{callback_query_id:cb.id,text:"Deleted"});
+     await tg(env,"answerCallbackQuery",{callback_query_id:cb.id,text:T(await uiLang(env),"deleted_toast")});
      return;
    }
    let items=[];try{items=JSON.parse(row.items);}catch{}
@@ -1841,12 +2156,12 @@ async function handleCallback(env,update){
    if(chk||chkReset){
      await env.DB.prepare("UPDATE checklists SET items=?,updated_at=? WHERE id=?").bind(JSON.stringify(items),Date.now(),cid).run();
      row.items=JSON.stringify(items);
-     const view=checklistView(row);
+     const view=checklistView(row,await uiLang(env));
      if(cb.message?.message_id)await tg(env,"editMessageText",{chat_id:OWNER_CHAT_ID,message_id:cb.message.message_id,text:view.text,parse_mode:"HTML",reply_markup:view.reply_markup});
      await tg(env,"answerCallbackQuery",{callback_query_id:cb.id});
      return;
    }
-   const view=checklistView(row);
+   const view=checklistView(row,await uiLang(env));
    const sent=await sendOwner(env,view.text,{reply_markup:view.reply_markup,...(threadId?{message_thread_id:threadId}:{})});
    if(sent?.message_id)await env.DB.prepare("UPDATE checklists SET message_id=?,updated_at=? WHERE id=?").bind(sent.message_id,Date.now(),cid).run();
    await tg(env,"answerCallbackQuery",{callback_query_id:cb.id});
@@ -1873,10 +2188,10 @@ async function handleCallback(env,update){
      try{
        if(data==="act:sum"){
          const out=await aiSummarize(env,target);
-         if(out){await sendOwner(env,"📝 <b>Summary</b>\n"+SEP+"\n"+esc(out.slice(0,3500)),{reply_parameters:cb.message?.message_id?{message_id:cb.message.message_id}:undefined,...(threadId2?{message_thread_id:threadId2}:{})});return;}
+         if(out){await sendOwner(env,T(await uiLang(env),"summary_title")+"\n"+SEP+"\n"+esc(out.slice(0,3500)),{reply_parameters:cb.message?.message_id?{message_id:cb.message.message_id}:undefined,...(threadId2?{message_thread_id:threadId2}:{})});return;}
        }else{
          const out=await aiTranslate(env,target);
-         if(out?.text){await sendOwner(env,"🌐 <b>Translation to "+(out.toFa?"Persian":"English")+"</b>\n"+SEP+"\n"+esc(out.text.slice(0,3500)),{reply_parameters:cb.message?.message_id?{message_id:cb.message.message_id}:undefined,...(threadId2?{message_thread_id:threadId2}:{})});return;}
+         if(out?.text){await sendOwner(env,T(await uiLang(env),"translation_title",{v:T(await uiLang(env),out.toFa?"persian":"english")})+"\n"+SEP+"\n"+esc(out.text.slice(0,3500)),{reply_parameters:cb.message?.message_id?{message_id:cb.message.message_id}:undefined,...(threadId2?{message_thread_id:threadId2}:{})});return;}
        }
      }catch{}
    }
@@ -1934,7 +2249,7 @@ async function handleWebhook(request,env){
    }
    const chkCmd=msg.text?parseChecklistCommand(msg.text):null;
    if(chkCmd){
-     if(chkCmd.error)await sendOwner(env,`✅ <b>Checklist</b>\n${SEP}\nCorrect format:\n<code>checklist create: title | first item, second item, third item</code>`,{...(msg.message_thread_id?{message_thread_id:msg.message_thread_id}:{})});
+     if(chkCmd.error)await sendOwner(env,T(await uiLang(env),"checklist_format",{sep:SEP}),{...(msg.message_thread_id?{message_thread_id:msg.message_thread_id}:{})});
      else await createChecklist(env,chkCmd.title,chkCmd.items,msg.message_thread_id||null);
      return json({ok:true,checklist:true});
    }
@@ -1955,8 +2270,8 @@ async function handleWebhook(request,env){
      if(act==="copy"&&target){await sendOwner(env,`<code>${esc(target.slice(0,4000))}</code>`,{...(threadId3?{message_thread_id:threadId3}:{})});return json({ok:true,act});}
      if((act==="sum"||act==="tr")&&target.trim().length>=10){
        try{
-         if(act==="sum"){const out=await aiSummarize(env,target);if(out){await sendOwner(env,"📝 <b>Summary</b>\n"+SEP+"\n"+esc(out.slice(0,3500)),{reply_parameters:{message_id:repliedMsg.message_id},...(threadId3?{message_thread_id:threadId3}:{})});return json({ok:true,act});}}
-         else{const out=await aiTranslate(env,target);if(out?.text){await sendOwner(env,"🌐 <b>Translation to "+(out.toFa?"Persian":"English")+"</b>\n"+SEP+"\n"+esc(out.text.slice(0,3500)),{reply_parameters:{message_id:repliedMsg.message_id},...(threadId3?{message_thread_id:threadId3}:{})});return json({ok:true,act});}}
+         if(act==="sum"){const out=await aiSummarize(env,target);if(out){await sendOwner(env,T(await uiLang(env),"summary_title")+"\n"+SEP+"\n"+esc(out.slice(0,3500)),{reply_parameters:{message_id:repliedMsg.message_id},...(threadId3?{message_thread_id:threadId3}:{})});return json({ok:true,act});}}
+         else{const out=await aiTranslate(env,target);if(out?.text){await sendOwner(env,T(await uiLang(env),"translation_title",{v:T(await uiLang(env),out.toFa?"persian":"english")})+"\n"+SEP+"\n"+esc(out.text.slice(0,3500)),{reply_parameters:{message_id:repliedMsg.message_id},...(threadId3?{message_thread_id:threadId3}:{})});return json({ok:true,act});}}
        }catch{}
        // AI unavailable: fall through as a normal task below.
      }
@@ -2080,7 +2395,7 @@ async function handleMuse(request,env,path){
    const me=await tg(env,"getMe",{});
    const dashMode=await getSetting(env,"dashboard_mode").catch(()=>null);
    const dashErr=await getSetting(env,"dashboard_widget_error").catch(()=>null);
-   return json({ok:true,counts:await counts(env),draft_enabled:await draftEnabled(env),reminders_pending:rem?.c||0,checklists:chk?.c||0,topics:top?.c||0,has_topics_enabled:!!me?.has_topics_enabled,ai_enabled:await aiEnabled(env),ai_usage_today:await aiUsageToday(env),dashboard_mode:dashMode?.value||null,dashboard_widget_error:dashErr?.value||null,usage_snapshot:await usageSnapshot(env),cloudflare_self:await cloudflareSelfUsage(env),widget_enabled:await widgetEnabled(env),miniapp_enabled:await miniappEnabled(env),parallel_enabled:await parallelEnabled(env),steer_enabled:await steerEnabled(env),router_enabled:await routerEnabled(env),worker_memory_count:Number((await env.DB.prepare("SELECT COUNT(*) c FROM worker_memory").first().catch(()=>({c:0})))?.c||0),sessions:await sessionsData(env),steers_pending:Number((await env.DB.prepare("SELECT COUNT(*) c FROM updates WHERE kind='steer' AND status='steer_pending'").first().catch(()=>({c:0})))?.c||0)});
+   return json({ok:true,counts:await counts(env),draft_enabled:await draftEnabled(env),reminders_pending:rem?.c||0,checklists:chk?.c||0,topics:top?.c||0,has_topics_enabled:!!me?.has_topics_enabled,ai_enabled:await aiEnabled(env),ai_usage_today:await aiUsageToday(env),dashboard_mode:dashMode?.value||null,dashboard_widget_error:dashErr?.value||null,usage_snapshot:await usageSnapshot(env),cloudflare_self:await cloudflareSelfUsage(env),widget_enabled:await widgetEnabled(env),miniapp_enabled:await miniappEnabled(env),parallel_enabled:await parallelEnabled(env),steer_enabled:await steerEnabled(env),router_enabled:await routerEnabled(env),ui_language:await uiLang(env),worker_memory_count:Number((await env.DB.prepare("SELECT COUNT(*) c FROM worker_memory").first().catch(()=>({c:0})))?.c||0),sessions:await sessionsData(env),steers_pending:Number((await env.DB.prepare("SELECT COUNT(*) c FROM updates WHERE kind='steer' AND status='steer_pending'").first().catch(()=>({c:0})))?.c||0)});
  }
  const parsedBody=await readJsonCapped(request,262144);
  if(parsedBody.tooLarge)return json({ok:false},413);

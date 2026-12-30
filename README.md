@@ -2,7 +2,7 @@
 
 [English](README.md) | [فارسی](README.fa.md)
 
-A private, owner-only Telegram assistant bot powered by Muse and Cloudflare Workers: it receives the owner's message, shows a live six-stage status notification, hands the task to the Muse queue, and returns the result in the same chat. It supports mid-task steering notes, instant task titles via Workers AI, voice-to-text transcription, quick summary and translation via reply commands, an experimental Worker-AI router (Clef 2 routing, GPT-OSS 120B answers) behind a feature flag, reminders, checklists, channel posting with confirmation, a text dashboard, and a private mini-app.
+A private, owner-only Telegram assistant bot powered by Muse and Cloudflare Workers: it receives the owner's message, shows a live six-stage status notification, hands the task to the Muse queue, and returns the result in the same chat. It supports mid-task steering notes, instant task titles via Workers AI, voice-to-text transcription, quick summary and translation via reply commands, an experimental Worker-AI router (Clef 2 routing, GPT-OSS 120B answers) behind a feature flag, reminders, checklists, channel posting with confirmation, a text dashboard, a private mini-app, and a bilingual Persian/English menu and dashboard UI with a language toggle (English by default).
 
 > Architecture in one line: a Cloudflare Worker (webhook + Queue + D1) receives updates, shows a live status notification, and hands tasks to a Muse processor through a 55-second long-poll queue. Workers AI provides instant titles, voice transcription, summary and translation (no image generation). Widgets and parallel thread sessions ship in code behind OFF flags. Full quickstart: [docs/quickstart.md](docs/quickstart.md).
 

@@ -15,7 +15,7 @@ def test_finalize_refuses_cancelled():
 
 def test_queued_cancel_notice_sent_before_marking():
     src = read("src/worker/build_worker.py")
-    notice = src.index('finalizeStatus(env,id,"🛑 <b>Task cancelled</b>"')
+    notice = src.index('finalizeStatus(env,id,T(lang,"task_cancelled")')
     mark = src.index("status='cancelled',payload=NULL,updated_at=? WHERE update_id=?\").bind(Date.now(),id)")
     assert notice < mark
 

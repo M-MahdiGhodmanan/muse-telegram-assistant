@@ -20,7 +20,9 @@ def test_recovery_guarded_and_scheduled():
     assert "ctx.waitUntil(recoverStuckQueuedLocal(env)" in src
     # Recovery/cleanup only ever touch stale queued_local rows, so
     # cancelled/done tasks cannot be resurrected.
-    assert src.count("AND status='queued_local' AND updated_at<?") == 2
+    # Stale-row select, two recovery updates, and the stuck-count query
+    # all share the same stale queued_local guard shape.
+    assert src.count("AND status='queued_local' AND updated_at<?") == 4
 
 def test_ack_retains_task_payload():
     src = read("src/worker/build_worker.py")

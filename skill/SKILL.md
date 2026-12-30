@@ -98,7 +98,7 @@ Before the first change in any conversation, prove access with `get-me`. On a 40
 
 ## 5. Bot profile and commands
 
-- Register the owner's English command menu: `/start`, `/help`, `/dashboard`, `/status`, `/queue`, `/channel`, `/reminders`, `/checklists`, and `/cancel`, with English descriptions.
+- Register the owner's English command menu: `/start`, `/help`, `/dashboard`, `/status`, `/queue`, `/channel`, `/reminders`, `/checklists`, and `/cancel`, with English descriptions. After that the Worker keeps the command-menu descriptions in the UI language: every language toggle (menu button or mini app) calls `setMyCommands` with the matching fa/en descriptions, default list plus language variant.
 - Set the English profile description and the short description on the bot's start page.
 - The quick commands `/start`, `/help`, `/dashboard`, `/status`, `/queue`, `/channel`, `/reminders`, `/checklists`, and `/cancel` are answered in the Worker and do not wake the model (section 8).
 - Public/financial/sensitive capabilities are not enabled; their list and rules are in section 9. The mini app is not implemented in this skill. The draft does not need topics enabled in BotFather; leave that alone.
