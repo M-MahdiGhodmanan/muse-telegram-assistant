@@ -25,7 +25,11 @@ and inside one session two tasks never run simultaneously.
 1. Fetch the history of the same session:
    `python3 src/client/client.py context <update_id>`
    It contains the reply chain, the last 20 messages of the same thread, and
-   the task's steering notes. The transcribed voice text is there too.
+   the task's steering notes. The transcribed voice text is there too. If it
+   reports `correction:true`, this run corrects the previous final answer
+   (`final_text`): incorporate the attached note into that answer and
+   finalize the corrected text; finalize edits the previous final message
+   in place. Do not start a fresh answer or a new task for the note.
 2. Report a short, clean English title (the instant Workers AI title may
    already be set and your title overwrites it; never a trailing ellipsis,
    never a quote of the owner's raw text):
@@ -53,9 +57,12 @@ and inside one session two tasks never run simultaneously.
   Apply every received note to the remaining work and announce in the subtask
   draft that a note arrived. If a note can no longer be applied, say so
   clearly in the final answer.
-- Before finalize, a final cancel and steering check is mandatory. An unseen
-  note arriving after delivery automatically becomes the next task in the
-  same thread and is never lost.
+- Before finalize, a final cancel and steering check is mandatory. A note
+  attaches to the running task immediately (only a 👀 reaction) and never
+  becomes a new task: finalize with an unseen note is refused with
+  `unseen_notes` plus the notes, so read them, amend the answer, and
+  finalize again. A note arriving at the finish boundary reopens the same
+  task for correction instead of becoming a separate task.
 
 ## Shared resources
 

@@ -2,8 +2,8 @@
 The Worker is agent-agnostic; the processor side must implement:
 - Pull: POST /muse/pull {wait_ms<=55000} with pull secret; returns pending tasks/events or empty after wait. One long-poll serves all sessions; idle sessions send nothing.
 - Ack/ingest: mark queued_local after writing the local queue; events complete immediately. The task payload is retained while queued_local so a task stuck there for over two hours can be recovered to `ready` and re-offered (ingest deduplicates the local file); payload-less stale rows are cleaned up as `failed`.
-- Context: client.py context <update_id> returns reply chain + recent messages + steering notes.
+- Context: client.py context <update_id> returns reply chain + recent messages + steering notes + correction state (`correction`, `final_text`, `final_message_id`).
 - Subtask/title: client.py subtask|summary <update_id> <text> (draft text never ends with ellipsis; draft can_stop=false so the send button stays usable).
-- Steering: client.py steer <update_id> before major steps and before finalize; unseen notes become the next task, never lost.
+- Steering: client.py steer <update_id> before major steps and before finalize. A note attaches to the running task immediately (only a 👀 reaction) and never becomes a new task; finalize with an unseen note is refused with `unseen_notes` plus the notes, so the processor amends the answer and finalizes again. A note at the finish boundary reopens the same task for correction (`correction:true` on pull/context, with `final_text`/`final_message_id`); the correction finalize edits the previous final message. `steer-repair` reopens delivered targets for correction and only converts notes whose target was cancelled or is missing.
 - Finalize/cancel: deliver final reply (rich or plain), delete status notification, mark done; cancel closes attached notes.
 - Replace Muse: any runtime implementing pull/context/subtask/steer/finalize with the same semantics works; templates/processor-template.md is the reference instruction set. Echo/mock mode: reply with the task text to verify plumbing without an agent.

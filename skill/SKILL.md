@@ -236,7 +236,7 @@ Table creation and column migration are idempotent: `CREATE TABLE IF NOT EXISTS`
 1. A quick command (`/start`, `/dashboard`, and the like) and text checklist creation ("checklist create: title | first item, second item") are done in the Worker and do not wake the model.
 2. A reply command on a bot reply: "summarize" and "translate" are answered instantly with Workers AI inside the Worker; "post to channel" and "save" create an ordinary task with the reply chain; "copy" sends the reply text in a copyable block. No glass quick-action button is put under any reply.
 3. The "new task:" prefix means an independent queued task, even in the middle of an active task; the prefix is stripped from the stored text.
-4. An ordinary message while a task is in `processing_local` state is a mid-task note (section 7.3): a `kind='steer'` record with `attached_to` set to that task, only a 👀 reaction on the owner's message, no fresh notification, and no edit to the active notification. Commands, callbacks, and reply commands never become notes.
+4. An ordinary message while a task is running (`processing_local`, `processing`, or woken `queued_local` at stage 4+) is a mid-task note (section 7.3): a `kind='steer'` record with `attached_to` set to that task in the same moment, only a 👀 reaction on the owner's message, no fresh notification, and no edit to the active notification. Commands, callbacks, and reply commands never become notes.
 5. Otherwise the message is a fresh task and follows the task-pickup path (section 7.2).
 
 **Instant title and single notification:**
@@ -279,9 +279,9 @@ Table creation and column migration are idempotent: `CREATE TABLE IF NOT EXISTS`
 - `POST /muse/summary` — record a short, clean title in `updates.task_title` (strip surrounding ellipses and quotes and cap at 80 characters) and create or edit the notification with that title
 - `POST /muse/task-state` — read one task's state, including title, voice text, and attached notes
 - `POST /muse/steer` — take a task's unseen notes and mark them seen
-- `POST /muse/steer-repair` — turn an orphan note (its task finished or was cancelled) into the next task
+- `POST /muse/steer-repair` — reopen a delivered task for final-answer correction when its note is orphaned; only a note whose task was cancelled or is missing becomes the next task
 - `POST /muse/steer-flag`, `POST /muse/ai-flag`, `POST /muse/draft-flag`, `POST /muse/widget-flag` — toggle without a deploy; same-shaped flag endpoints are gathered into one mapping table (path to settings key), and a flag with extra behavior stays separate. In `client.py` too, the flag commands have one shared branch
-- `POST /muse/finalize` — final delivery (section 8.3); turn an unseen note into the next task and announce it in the response
+- `POST /muse/finalize` — final delivery (section 8.3); refuse with `unseen_notes` while a mid-task note is unseen so the answer is amended first, and edit the previous final message on a correction run
 - `POST /muse/delete-status` — delete the notification and close the task
 - `POST /muse/draft` and `POST /muse/subtask` — report the live subtask
 - `POST /muse/context` — reply chain, the 20 most recent messages, and the task's notes
@@ -351,13 +351,13 @@ Queue rules:
 
 ### 7.3 Mid-task notes
 
-An ordinary owner message while a task is running (`processing_local`) is, like the main chat, an appended note on that same task, not a fresh task behind the queue:
+An ordinary owner message while a task is running (`processing_local`, the pull lease `processing`, or woken `queued_local` at stage 4+) is, like the main chat, an appended note on that same task in the same moment, not a fresh task behind the queue. New tasks in the session stay queued until their turn; only the "new task:" prefix forces one mid-run:
 
 - **Recording the note:** a `kind='steer'` record is created with `attached_to` equal to the running task and state `steer_pending`. Only a 👀 reaction lands on the owner's message; no fresh notification is created, the active notification is not edited, and no separate task enters the queue. The draft and emoji are enough to show receipt and review.
 - **Note voice and media:** voice is transcribed with Whisper first and the text lands on the note record, without a "Voice transcript" message and without editing the notification; on a transcription error, the voice message itself stays as the note so nothing is lost. A note photo or file is recorded with its file reference and caption.
 - **What does not become a note:** quick commands, callbacks, reply commands, and event messages never become notes and keep their own behavior. The "new task:" prefix creates an independent queued task that stays silent until the processor picks it up and only gets a 👀 reaction.
 - **Reading notes at each step:** the processor checks, before every important step, after every long job, and always before final delivery, first for cancel and then for notes with `client.py steer <update_id>`; the endpoint returns the unseen notes and marks them seen. This check is step-driven and has no time loop or extra polling. A received note is taken into account as work continues and is announced in the draft subtask, like "Taking the new note into account".
-- **Late note:** a note not seen by finalize time automatically becomes the next task and then gets its own single notification; the finalize response announces the converted ones. An orphan note whose task finished or was cancelled is turned into the next task with `client.py steer-repair`, and the fifteen-minute backup runs it. No message is lost.
+- **Late / boundary note:** a note never becomes a new task and is never re-examined after completion as a separate task. Finalize with an unseen note is refused (`unseen_notes`, with the notes in the response) until the processor reads them and amends the answer. A note arriving exactly at the finish boundary — during delivery, or within two minutes after it with no other open task in the session — reopens the same task for correction (`correction:true` on pull/context with `final_text`/`final_message_id`); the processor amends the previous final answer and finalize edits that same final message, with no new notification (the note got only 👀). `client.py steer-repair` does the same reopening for an orphan note on a delivered task; only a note whose task was cancelled or is missing becomes the next task. No message is lost.
 - **Cancel and notes:** cancelling a task also closes its attached unseen notes.
 - **Rollback flag:** `steer_enabled` in settings and `client.py steer-flag on|off`; turning it off means a mid-task message becomes a separate task again, without a deploy. The default is on.
 
@@ -494,7 +494,7 @@ Acceptance checklist:
 - [ ] Proof the notification is calm: the task stays in one stage for at least 10 seconds and `status_edits` does not move; a repeated report of the same stage and detail gets a no-change response; the counter exactly equals the real changes of stage, detail, and expanding and collapsing details.
 - [ ] Queue and silence of a queued task: "new task:" while the first task runs only gets a 👀 reaction and creates no notification; after the first task is delivered and it is picked up, it gets its own single notification and its subtask is shown; the queue page shows both.
 - [ ] Mid-task note: an ordinary message while running only gets a 👀 reaction, creates no fresh notification, and does not edit the active notification; the processor reads it at the next step and takes it into account as work continues. A note voice message is transcribed first, without a "Voice transcript" message.
-- [ ] Late note: an unseen note at delivery becomes the next task and gets its own notification; cancelling a task closes its attached note; turning `steer-flag` off makes a mid-task message a separate task again, and it stays on at the end.
+- [ ] Late / boundary note: an unseen note blocks finalize until the answer is amended; a note right after delivery corrects the previous final answer by editing that message, with only a 👀 reaction and no new task or notification; cancelling a task closes its attached note; turning `steer-flag` off makes a mid-task message a separate task again, and it stays on at the end.
 - [ ] Reply commands: "summarize" and "translate" on a reply are answered instantly inside the Worker and no Muse task is created; "post to channel" takes a draft and approval before publishing; "save" and "copy" work.
 - [ ] Task voice: the voice transcript is replied, the title is made from it, and the task is released after transcription; a broken voice message or exhausted budget delivers the voice message itself unchanged to Muse.
 - [ ] Dashboard: `/dashboard` shows Muse and Cloudflare usage with the correct English layout and no time; the Worker request counter rises with every request, the snapshot age is only for the Muse section with the "Muse usage updated" label, and the backup does not connect to Cloudflare for the dashboard and needs no approval.

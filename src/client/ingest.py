@@ -58,9 +58,15 @@ uid=str(item['update_id'])
 kind=item.get('kind') or 'task'
 target_dir=os.path.join(QUEUE,'events' if kind=='event' else 'pending')
 existing=[os.path.join(QUEUE,d,uid+'.json') for d in ['pending','processing','done','events'] if os.path.exists(os.path.join(QUEUE,d,uid+'.json'))]
-if not existing:
+# A correction run reuses the delivered task's update_id: its done file
+# must not dedupe away the new pending file, or the final-answer
+# correction would never reach the processor. An already pending or
+# processing file still dedupes.
+correction=bool(item.get('correction'))
+active_existing=[f for f in existing if os.path.basename(os.path.dirname(f)) in ('pending','processing','events')]
+if not existing or (correction and not active_existing):
     record=dict(item.get('payload') or {})
-    record['_cloudflare']={'kind':kind,'status_message_id':item.get('status_message_id'),'summary':item.get('summary'),'thread_id':item.get('thread_id'),'session':item.get('session',0),'ingested':True}
+    record['_cloudflare']={'kind':kind,'status_message_id':item.get('status_message_id'),'summary':item.get('summary'),'thread_id':item.get('thread_id'),'session':item.get('session',0),'ingested':True,'correction':correction,'final_text':item.get('final_text'),'final_message_id':item.get('final_message_id')}
     if item.get('status_message_id'): record['status_message_id']=item['status_message_id']
     fd,tmp=tempfile.mkstemp(dir=target_dir,prefix='.'+uid+'-',suffix='.tmp')
     with os.fdopen(fd,'w') as f: json.dump(record,f,ensure_ascii=False);f.flush();os.fsync(f.fileno())
@@ -70,7 +76,7 @@ try:
     client.muse('/muse/ack',body={'update_id':item['update_id'],'lease_token':item['lease_token']})
 except Exception:
     ack_ok=False
-if kind=='task' and item.get('status_message_id'):
+if kind=='task' and item.get('status_message_id') and not correction:
     try:
         def session_of(path):
             try:

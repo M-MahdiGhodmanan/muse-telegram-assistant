@@ -286,8 +286,11 @@ async function sessionsData(env,lang=null){
  return {sessions,active_sessions:sessions.filter(x=>x.processing>0).length,cap:parallel?MAX_ACTIVE_SESSIONS:1};
 }
 async function convertSteerToTask(env,steer){
- // A steering note the processor never saw becomes the next independent
- // task in the same session, with its own status notification: nothing lost.
+ // Only for an orphan note whose target was cancelled or is missing
+ // (nothing to attach to or correct): it becomes the next independent
+ // task in the same session, with its own status notification. A note
+ // attached to a delivered task is corrected in place instead, never
+ // converted (see reopenForCorrection).
  const thread=await effThread(env,steer.thread_id||null);
  const lang=await uiLang(env);
  await env.DB.prepare("UPDATE updates SET kind='task',status='ready',attached_to=NULL,current_stage=3,stage_detail=?,updated_at=? WHERE update_id=?").bind(T(lang,"late_note"),Date.now(),steer.update_id).run();
@@ -302,14 +305,45 @@ async function convertSteerToTask(env,steer){
  if(text.length>=4)await env.INBOX_QUEUE.send({type:"title",update_id:steer.update_id,text:text.slice(0,800)});
  return steer.update_id;
 }
-async function convertUnseenSteers(env,taskId){
+// Final mid-task note model: a note attaches to the running task in the
+// same moment (only a 👀 reaction), never becomes a new task, and is
+// never re-examined after completion as a separate task. If a note is
+// still unseen at finalize, delivery is refused until the processor
+// reads it and amends the answer. A note arriving at the finish
+// boundary (during delivery, or within the correction window just
+// after it, with no other open task in the session) reopens the same
+// task for correction: the processor amends the previous final answer
+// and finalize edits that same final message.
+const CORRECTION_WINDOW_MS=120000;
+async function pendingSteers(env,taskId){
  try{
    await ensureSchema(env);
-   const rows=await env.DB.prepare("SELECT update_id,thread_id,summary,transcript FROM updates WHERE kind='steer' AND attached_to=? AND status='steer_pending' ORDER BY update_id ASC").bind(taskId).all();
-   const converted=[];
-   for(const r of rows.results||[])converted.push(await convertSteerToTask(env,r));
-   return converted;
+   const rows=await env.DB.prepare("SELECT update_id,thread_id,summary,transcript,payload,created_at FROM updates WHERE kind='steer' AND attached_to=? AND status='steer_pending' ORDER BY update_id ASC").bind(taskId).all();
+   return (rows.results||[]).map(r=>{
+     let payload=null;try{payload=JSON.parse(r.payload);}catch{}
+     const m=payload?.message||payload?.edited_message||{};
+     return {update_id:r.update_id,thread_id:r.thread_id||null,text:r.transcript||m.text||m.caption||r.summary||"",transcript:r.transcript||null,summary:r.summary,created_at:r.created_at};
+   });
  }catch{return [];}
+}
+async function reopenForCorrection(env,taskId){
+ // Reopen a delivered task so its final answer can be corrected in
+ // place. Guarded on status='done' with a delivered final message, so
+ // cancelled tasks are never resurrected and duplicate reopens no-op.
+ try{
+   await ensureSchema(env);
+   const r=await env.DB.prepare("UPDATE updates SET status='ready',current_stage=5,stage_detail='Correction note received',draft_state=NULL,attempts=0,updated_at=? WHERE update_id=? AND kind='task' AND status='done' AND final_message_id IS NOT NULL").bind(Date.now(),taskId).run();
+   if(r.meta&&r.meta.changes>0){await env.INBOX_QUEUE.send({update_id:taskId,kind:"task"});return true;}
+ }catch{}
+ return false;
+}
+async function correctionAfterDelivery(env,taskId){
+ // A note that landed while the final answer was being sent reopens
+ // the same task for correction instead of becoming a new task.
+ const pending=await pendingSteers(env,taskId);
+ if(!pending.length)return {correction_pending:false,unseen_steers:[]};
+ const reopened=await reopenForCorrection(env,taskId);
+ return {correction_pending:reopened,unseen_steers:pending};
 }
 // The native draft already animates its own ellipsis, so subtask text never
 // carries a trailing "..."/"…": strip it on store and on display.
@@ -446,7 +480,7 @@ async function finalizeStatus(env,id,text,parseMode="HTML",opts={}){
  await ensureSchema(env).catch(()=>null);
  const pre=await env.DB.prepare("SELECT status,final_via,final_message_id,status_edits FROM updates WHERE update_id=?").bind(id).first().catch(()=>null);
  if(!pre)return {ok:false,error:"task_missing"};
- if(pre.status==="done")return {ok:true,finalized:true,duplicate:true,via:pre.final_via||null,message_id:pre.final_message_id||null,status_message_id:null,status_deleted:false,status_edits:Number(pre.status_edits)||0,converted_steers:[]};
+ if(pre.status==="done"){const corr=await correctionAfterDelivery(env,id);return {ok:true,finalized:true,duplicate:true,via:pre.final_via||null,message_id:pre.final_message_id||null,status_message_id:null,status_deleted:false,status_edits:Number(pre.status_edits)||0,converted_steers:[],...corr};}
  if(pre.status==="cancelled")return {ok:true,finalized:false,cancelled:true,via:null,message_id:null,status_message_id:null,status_deleted:false,status_edits:Number(pre.status_edits)||0,converted_steers:[]};
  if(!await acquireStatusLock(env,id,5000))return {ok:false,error:"status_busy"};
  try{
@@ -454,6 +488,12 @@ async function finalizeStatus(env,id,text,parseMode="HTML",opts={}){
    if(!row)return {ok:false,error:"task_missing"};
    if(row.status==="done")return {ok:true,finalized:true,duplicate:true,via:row.final_via||null,message_id:row.final_message_id||null,status_message_id:null,status_deleted:false,status_edits:Number(row.status_edits)||0,converted_steers:[]};
    if(row.status==="cancelled")return {ok:true,finalized:false,cancelled:true,via:null,message_id:null,status_message_id:null,status_deleted:false,status_edits:Number(row.status_edits)||0,converted_steers:[]};
+   // Unseen mid-task notes block delivery: the processor must read
+   // them (client.py steer) and amend the answer first. The note
+   // stays attached to this task; it never becomes a new task.
+   const unseen=await pendingSteers(env,id);
+   if(unseen.length)return {ok:false,error:"unseen_notes",retryable:true,finalized:false,unseen_steers:unseen,converted_steers:[]};
+   const correction=!!row.final_message_id;
    const previousStage=Number(row.current_stage)||6;
    const thread=await effThread(env,row.thread_id||null);
    const ownerMsg=await env.DB.prepare("SELECT message_id FROM bot_messages WHERE update_id=? AND role='owner' ORDER BY message_id DESC LIMIT 1").bind(id).first().catch(()=>null);
@@ -465,6 +505,26 @@ async function finalizeStatus(env,id,text,parseMode="HTML",opts={}){
    const markDone=async(messageId,via)=>{await env.DB.prepare("UPDATE updates SET status='done',status_message_id=NULL,current_stage=7,stage_detail='Delivered',draft_state='done',draft_text=NULL,final_message_id=?,final_via=?,updated_at=? WHERE update_id=? AND status<>'cancelled'").bind(messageId,via,Date.now(),id).run().catch(()=>null);};
    const threadExtra=thread?{message_thread_id:thread}:{};
    let sent=null;
+   if(correction){
+     // Boundary correction: edit the previous final message in place
+     // so the corrected answer replaces it, instead of a new answer.
+     let edited=null;
+     if(rich)edited=await tg(env,"editMessageText",{chat_id:OWNER_CHAT_ID,message_id:row.final_message_id,rich_message:{markdown:finalText,is_rtl:true}});
+     if(!edited&&!rich){
+       const editAttempts=[];
+       if(parseMode)editAttempts.push({parse_mode:parseMode});
+       editAttempts.push({});
+       for(const extra of editAttempts){edited=await tg(env,"editMessageText",{chat_id:OWNER_CHAT_ID,message_id:row.final_message_id,text:finalText.slice(0,4096),...extra});if(edited)break;}
+     }
+     if(edited){
+       await markDone(row.final_message_id,"correction_edit");
+       await recordMessage(env,row.final_message_id,"assistant",plain(finalText).slice(0,4096),replyTo,id,thread);
+       const corr=await correctionAfterDelivery(env,id);
+       return {ok:true,finalized:true,via:"correction_edit",message_id:row.final_message_id,status_message_id:null,status_deleted:false,status_edits:Number(row.status_edits)||0,converted_steers:[],...corr};
+     }
+     // Edit refused (e.g. message too old): fall through to a fresh
+     // send below so the corrected answer still reaches the owner.
+   }
    if(rich){
      sent=await tg(env,"sendRichMessage",{chat_id:OWNER_CHAT_ID,rich_message:{markdown:finalText,is_rtl:true},...threadExtra,...(replyTo?{reply_parameters:{message_id:replyTo}}:{})});
      if(!sent?.message_id)sent=await tg(env,"sendRichMessage",{chat_id:OWNER_CHAT_ID,rich_message:{markdown:finalText,is_rtl:true},...threadExtra});
@@ -487,10 +547,10 @@ async function finalizeStatus(env,id,text,parseMode="HTML",opts={}){
        await env.DB.prepare("DELETE FROM bot_messages WHERE message_id=?").bind(row.status_message_id).run().catch(()=>null);
      }
      await recordMessage(env,sent.message_id,"assistant",plain(finalText).slice(0,4096),replyTo,id,thread);
-     const converted=await convertUnseenSteers(env,id);
-     return {ok:true,finalized:true,via,message_id:sent.message_id,status_message_id:row.status_message_id||null,status_deleted:statusDeleted,status_edits:Number(row.status_edits)||0,converted_steers:converted};
+     const corr=await correctionAfterDelivery(env,id);
+     return {ok:true,finalized:true,via,message_id:sent.message_id,status_message_id:row.status_message_id||null,status_deleted:statusDeleted,status_edits:Number(row.status_edits)||0,converted_steers:[],...corr};
    }
-   if(thread){sent=await tg(env,"sendMessage",{chat_id:OWNER_CHAT_ID,text:finalText.slice(0,4096),...(parseMode==="HTML"?{parse_mode:"HTML"}:{})});if(sent?.message_id){await markDone(sent.message_id,"general_fallback");await recordMessage(env,sent.message_id,"assistant",plain(finalText).slice(0,4096),replyTo,id,null);const converted=await convertUnseenSteers(env,id);return {ok:true,finalized:true,via:"general_fallback",message_id:sent.message_id,status_message_id:row.status_message_id||null,status_deleted:false,status_edits:Number(row.status_edits)||0,converted_steers:converted};}}
+   if(thread){sent=await tg(env,"sendMessage",{chat_id:OWNER_CHAT_ID,text:finalText.slice(0,4096),...(parseMode==="HTML"?{parse_mode:"HTML"}:{})});if(sent?.message_id){await markDone(sent.message_id,"general_fallback");await recordMessage(env,sent.message_id,"assistant",plain(finalText).slice(0,4096),replyTo,id,null);const corr=await correctionAfterDelivery(env,id);return {ok:true,finalized:true,via:"general_fallback",message_id:sent.message_id,status_message_id:row.status_message_id||null,status_deleted:false,status_edits:Number(row.status_edits)||0,converted_steers:[],...corr};}}
    if(row.status_message_id){
      const body={chat_id:OWNER_CHAT_ID,message_id:row.status_message_id,text:finalText.slice(0,4096),reply_markup:{inline_keyboard:[]}};
      if(!rich&&parseMode)body.parse_mode=parseMode;
@@ -499,8 +559,8 @@ async function finalizeStatus(env,id,text,parseMode="HTML",opts={}){
      if(edited){
        await markDone(row.status_message_id,"edit_fallback");
        await recordMessage(env,row.status_message_id,"assistant",plain(finalText).slice(0,4096),replyTo,id,thread);
-       const converted=await convertUnseenSteers(env,id);
-       return {ok:true,finalized:true,via:"edit_fallback",message_id:row.status_message_id,status_message_id:row.status_message_id,status_deleted:false,status_edits:Number(row.status_edits)||0,converted_steers:converted};
+       const corr=await correctionAfterDelivery(env,id);
+       return {ok:true,finalized:true,via:"edit_fallback",message_id:row.status_message_id,status_message_id:row.status_message_id,status_deleted:false,status_edits:Number(row.status_edits)||0,converted_steers:[],...corr};
      }
    }
    await env.DB.prepare("UPDATE updates SET current_stage=?,updated_at=? WHERE update_id=? AND status<>'done'").bind(Math.min(previousStage,6),Date.now(),id).run().catch(()=>null);
@@ -1976,9 +2036,11 @@ async function handleQuick(env,text,threadId=null){
  return false;
 }
 async function enqueueSteer(env,update,target){
- // Mid-task steering note: attached to the processing task of the same
- // session, no separate notification or task. Reaction + status detail
- // acknowledge it; the processor reads it at its next step.
+ // Mid-task note: attached to the running task of the same session in
+ // the same moment, no separate notification or task. The only
+ // acknowledgement is the 👀 reaction; the active notification is not
+ // edited. The processor reads the note at its next step, and finalize
+ // refuses delivery while a note is still unseen.
  await ensureSchema(env);
  const now=Date.now();
  const m=update.message||update.edited_message||{};
@@ -1989,17 +2051,37 @@ async function enqueueSteer(env,update,target){
  if(replied?.message_id)await recordMessage(env,replied.message_id,replied.from?.id===BOT_ID?"assistant":"owner",replied.text||replied.caption||summary({message:replied}),replied.reply_to_message?.message_id||null,null,threadId);
  if(m.message_id)await recordMessage(env,m.message_id,"owner",m.text||m.caption||summary(update),replied?.message_id||null,update.update_id,threadId);
  if(m.message_id)await tg(env,"setMessageReaction",{chat_id:OWNER_CHAT_ID,message_id:m.message_id,reaction:[{type:"emoji",emoji:"👀"}]});
- // Owner rule 2026-12-28: a steering note gets only the seen reaction;
- // the active session keeps its single existing notification untouched.
- if(await acquireStatusLock(env,target.update_id,2000)){try{await renderStatus(env,target.update_id);}finally{await releaseStatusLock(env,target.update_id);}}
+ // Only the 👀 reaction acknowledges the note: no fresh notification,
+ // no edit to the active notification, no other message.
  if(m.voice?.file_id)await env.INBOX_QUEUE.send({type:"transcribe",update_id:update.update_id});
  return {duplicate:false,steer:true,attached_to:target.update_id};
 }
 async function findSteerTarget(env,threadId){
  if(!await steerEnabled(env))return null;
  threadId=await effThread(env,threadId);
- const row=await env.DB.prepare(threadId?"SELECT update_id,status_message_id,thread_id FROM updates WHERE kind='task' AND status='processing_local' AND COALESCE(thread_id,0)=COALESCE(?,0) ORDER BY update_id ASC LIMIT 1":"SELECT update_id,status_message_id,thread_id FROM updates WHERE kind='task' AND status='processing_local' ORDER BY update_id ASC LIMIT 1").bind(...(threadId?[threadId]:[])).first().catch(()=>null);
+ // Running means picked up by the processor: processing_local, the
+ // pull lease (processing), or transferred locally and already woken
+ // (queued_local at stage 4+, before the stage-5 report). A task still
+ // queued behind (stage 3) is not running: an ordinary message then
+ // queues as a new task in the session instead of attaching.
+ const cond="(status IN ('processing_local','processing') OR (status='queued_local' AND current_stage>=4))";
+ const row=await env.DB.prepare(threadId?"SELECT update_id,status_message_id,thread_id FROM updates WHERE kind='task' AND "+cond+" AND COALESCE(thread_id,0)=COALESCE(?,0) ORDER BY update_id ASC LIMIT 1":"SELECT update_id,status_message_id,thread_id FROM updates WHERE kind='task' AND "+cond+" ORDER BY update_id ASC LIMIT 1").bind(...(threadId?[threadId]:[])).first().catch(()=>null);
  return row||null;
+}
+async function findCorrectionTarget(env,threadId){
+ // Boundary case: a note arriving exactly after the task finished
+ // corrects the final answer. Only when no task is open in the
+ // session and the last delivered task finished within the correction
+ // window; otherwise the message queues as a new task. The explicit
+ // "new task:" prefix always forces a queued task instead.
+ if(!await steerEnabled(env))return null;
+ threadId=await effThread(env,threadId);
+ const sess=threadId?" AND COALESCE(thread_id,0)=COALESCE(?,0)":"";
+ const args=threadId?[threadId]:[];
+ const open=await env.DB.prepare("SELECT update_id FROM updates WHERE kind='task' AND status IN ('received','ready','queued_local','processing','processing_local')"+sess+" LIMIT 1").bind(...args).first().catch(()=>null);
+ if(open)return null;
+ const row=await env.DB.prepare("SELECT update_id,status_message_id,thread_id,final_message_id FROM updates WHERE kind='task' AND status='done' AND final_message_id IS NOT NULL AND updated_at>=?"+sess+" ORDER BY update_id DESC LIMIT 1").bind(Date.now()-CORRECTION_WINDOW_MS,...args).first().catch(()=>null);
+ return row?{...row,correction:true}:null;
 }
 async function ensureStatusNotification(env,id){
  // Owner rule 2026-12-28: one notification per active session, sent only
@@ -2007,8 +2089,9 @@ async function ensureStatusNotification(env,id){
  // same session gets no notification at enqueue; it is created here when
  // the processor picks the task up (stage report / title report).
  await ensureSchema(env);
- const row=await env.DB.prepare("SELECT status_message_id,task_title,current_stage,stage_detail,thread_id,status FROM updates WHERE update_id=? AND kind='task'").bind(id).first().catch(()=>null);
+ const row=await env.DB.prepare("SELECT status_message_id,task_title,current_stage,stage_detail,thread_id,status,final_message_id FROM updates WHERE update_id=? AND kind='task'").bind(id).first().catch(()=>null);
  if(!row||row.status_message_id||row.status==="done"||row.status==="cancelled")return row?.status_message_id||null;
+ if(row.final_message_id)return null; // correction run: the note got only 👀, no new notification
  const ownerMsg=await env.DB.prepare("SELECT message_id FROM bot_messages WHERE update_id=? AND role='owner' ORDER BY message_id DESC LIMIT 1").bind(id).first().catch(()=>null);
  row.thread_id=await effThread(env,row.thread_id||null);
  const stage=Math.max(3,Math.min(6,Number(row.current_stage)||4));
@@ -2302,8 +2385,8 @@ async function handleWebhook(request,env){
        if(rt)delete msg.reply_to_message;
      }
    }else{
-     const target=await findSteerTarget(env,msg.message_thread_id||null);
-     if(target){const r=await enqueueSteer(env,update,target);return json({ok:true,steer:true,attached_to:target.update_id,duplicate:!!r.duplicate});}
+     const target=await findSteerTarget(env,msg.message_thread_id||null)||await findCorrectionTarget(env,msg.message_thread_id||null);
+     if(target){const r=await enqueueSteer(env,update,target);if(target.correction&&!r.duplicate)await reopenForCorrection(env,target.update_id);return json({ok:true,steer:true,attached_to:target.update_id,correction:!!target.correction,duplicate:!!r.duplicate});}
    }
    if(!forceMatch&&update.message&&await handleWorkerRouter(env,update,msg))return json({ok:true,router:true});
    if(msg.voice?.file_id){
@@ -2374,7 +2457,7 @@ async function pull(env,waitMs=0){
  let row=null,now=Date.now();
  for(;;){
   now=Date.now();
-  row=await env.DB.prepare("SELECT update_id,kind,payload,status_message_id,summary,thread_id,COALESCE(attempts,0) attempts FROM updates WHERE status='ready' OR (status='processing' AND lease_until<?) ORDER BY update_id ASC LIMIT 1").bind(now).first();
+  row=await env.DB.prepare("SELECT update_id,kind,payload,status_message_id,summary,thread_id,final_text,final_message_id,COALESCE(attempts,0) attempts FROM updates WHERE status='ready' OR (status='processing' AND lease_until<?) ORDER BY update_id ASC LIMIT 1").bind(now).first();
   if(row||Date.now()>=deadline)break;
   await sleep(Math.min(1000,deadline-Date.now()));
  }
@@ -2384,7 +2467,7 @@ async function pull(env,waitMs=0){
  const upd=await env.DB.prepare("UPDATE updates SET status='processing',lease_token=?,lease_until=?,attempts=attempts+1,updated_at=? WHERE update_id=? AND (status='ready' OR (status='processing' AND lease_until<?))").bind(lease,now+120000,now,row.update_id,now).run();
  if(!upd.meta||upd.meta.changes===0)return json({ok:true,item:null,counts:await counts(env)});
  let payload=null;try{payload=JSON.parse(row.payload);}catch{}
- const _par=await parallelEnabled(env);return json({ok:true,item:{update_id:row.update_id,kind:row.kind,payload,status_message_id:row.status_message_id,summary:row.summary,thread_id:_par?(row.thread_id||null):null,session:_par?sessionKey(row.thread_id):0,lease_token:lease},counts:await counts(env)});
+ const _par=await parallelEnabled(env);return json({ok:true,item:{update_id:row.update_id,kind:row.kind,payload,status_message_id:row.status_message_id,summary:row.summary,thread_id:_par?(row.thread_id||null):null,session:_par?sessionKey(row.thread_id):0,lease_token:lease,correction:!!(row.kind==="task"&&row.final_message_id),final_text:row.final_text||null,final_message_id:row.final_message_id||null},counts:await counts(env)});
 }
 async function handleMuse(request,env,path){
  const auth=request.headers.get("authorization")||"";
@@ -2445,9 +2528,9 @@ async function handleMuse(request,env,path){
  }
  if(path==="/muse/task-state"&&request.method==="POST"){
    await ensureSchema(env);
-   const row=await env.DB.prepare("SELECT kind,status,current_stage,stage_detail,details_expanded,status_message_id,status_edits,draft_state,draft_text,task_title,task_summary,thread_id,attached_to,steer_seen,transcript FROM updates WHERE update_id=?").bind(body.update_id).first().catch(()=>null);
+   const row=await env.DB.prepare("SELECT kind,status,current_stage,stage_detail,details_expanded,status_message_id,status_edits,draft_state,draft_text,task_title,task_summary,thread_id,attached_to,steer_seen,transcript,final_text,final_message_id FROM updates WHERE update_id=?").bind(body.update_id).first().catch(()=>null);
    if(!row)return json({ok:false,error:"task_missing"});
-   return json({ok:true,kind:row.kind,status:row.status,current_stage:row.current_stage,stage_detail:row.stage_detail,details_expanded:!!row.details_expanded,status_message_id:row.status_message_id,status_edits:Number(row.status_edits)||0,draft_state:row.draft_state,draft_text:row.draft_text,task_title:row.task_title,task_summary:row.task_summary,thread_id:(await parallelEnabled(env))?(row.thread_id||null):null,session:(await parallelEnabled(env))?sessionKey(row.thread_id):0,attached_to:row.attached_to||null,steer_seen:Number(row.steer_seen)||0,transcript:row.transcript||null});
+   return json({ok:true,kind:row.kind,status:row.status,current_stage:row.current_stage,stage_detail:row.stage_detail,details_expanded:!!row.details_expanded,status_message_id:row.status_message_id,status_edits:Number(row.status_edits)||0,draft_state:row.draft_state,draft_text:row.draft_text,task_title:row.task_title,task_summary:row.task_summary,thread_id:(await parallelEnabled(env))?(row.thread_id||null):null,session:(await parallelEnabled(env))?sessionKey(row.thread_id):0,attached_to:row.attached_to||null,steer_seen:Number(row.steer_seen)||0,transcript:row.transcript||null,correction:!!(row.final_message_id&&row.status!=="done"&&row.status!=="cancelled"),final_text:row.final_text||null,final_message_id:row.final_message_id||null});
  }
  if(path==="/muse/finalize"&&request.method==="POST"){
    const rich=body.parse_mode==="RICH";
@@ -2586,7 +2669,8 @@ async function handleMuse(request,env,path){
    const chain=[];let cur=start?.message_id||null;const seen=new Set();
    while(cur&&!seen.has(cur)&&chain.length<50){seen.add(cur);const row=await env.DB.prepare("SELECT message_id,role,text,reply_to_message_id,created_at FROM bot_messages WHERE message_id=?").bind(cur).first();if(!row)break;chain.unshift(row);cur=row.reply_to_message_id;}
    let threadId=null;
-   try{const tr=await env.DB.prepare("SELECT thread_id FROM updates WHERE update_id=?").bind(body.update_id).first();threadId=await effThread(env,tr?.thread_id||null);}catch{}
+   let taskRow=null;
+   try{taskRow=await env.DB.prepare("SELECT thread_id,status,final_text,final_message_id FROM updates WHERE update_id=?").bind(body.update_id).first();threadId=await effThread(env,taskRow?.thread_id||null);}catch{}
    let recent;
    if(threadId){
      recent=await env.DB.prepare("SELECT message_id,role,text,reply_to_message_id,created_at,thread_id FROM bot_messages WHERE thread_id=? ORDER BY message_id DESC LIMIT 20").bind(threadId).all().catch(async()=>await env.DB.prepare("SELECT message_id,role,text,reply_to_message_id,created_at FROM bot_messages ORDER BY message_id DESC LIMIT 20").all());
@@ -2605,7 +2689,7 @@ async function handleMuse(request,env,path){
      const rt=await env.DB.prepare("SELECT worker_message_id FROM router_tasks WHERE escalated_update_id=?").bind(body.update_id).first().catch(()=>null);
      if(rt?.worker_message_id)recentRows=recentRows.filter(r=>r.message_id!==rt.worker_message_id);
    }
-   return json({ok:true,thread_id:threadId,session:sessionKey(threadId),reply_chain:chain,recent:recentRows,steers:(steerRows.results||[]).map(r=>({update_id:r.update_id,status:r.status,text:r.transcript||r.summary||"",created_at:r.created_at}))});
+   return json({ok:true,thread_id:threadId,session:sessionKey(threadId),reply_chain:chain,recent:recentRows,correction:!!(taskRow?.final_message_id&&taskRow.status!=="done"&&taskRow.status!=="cancelled"),final_text:taskRow?.final_text||null,final_message_id:taskRow?.final_message_id||null,steers:(steerRows.results||[]).map(r=>({update_id:r.update_id,status:r.status,text:r.transcript||r.summary||"",created_at:r.created_at}))});
  }
  if(path==="/muse/sessions"&&request.method==="POST"){
    return json({ok:true,parallel_enabled:await parallelEnabled(env),steer_enabled:await steerEnabled(env),...(await sessionsData(env))});
@@ -2634,12 +2718,17 @@ async function handleMuse(request,env,path){
    return json({ok:true,steers});
  }
  if(path==="/muse/steer-repair"&&request.method==="POST"){
-   // Orphan steers (target done/cancelled/missing) become next tasks.
+   // Orphan notes: a note attached to a delivered task reopens that
+   // task for final-answer correction (never a new task). Only a note
+   // whose target was cancelled or is missing becomes the next task.
    await ensureSchema(env);
-   const rows=await env.DB.prepare("SELECT s.update_id,s.thread_id,s.summary,s.transcript FROM updates s LEFT JOIN updates t ON t.update_id=s.attached_to WHERE s.kind='steer' AND s.status='steer_pending' AND (t.update_id IS NULL OR t.status IN ('done','cancelled')) ORDER BY s.update_id ASC").all();
-   const converted=[];
-   for(const r of rows.results||[])converted.push(await convertSteerToTask(env,r));
-   return json({ok:true,converted});
+   const rows=await env.DB.prepare("SELECT s.update_id,s.thread_id,s.summary,s.transcript,s.attached_to,t.status target_status,t.final_message_id target_final_message_id FROM updates s LEFT JOIN updates t ON t.update_id=s.attached_to WHERE s.kind='steer' AND s.status='steer_pending' AND (t.update_id IS NULL OR t.status IN ('done','cancelled')) ORDER BY s.update_id ASC").all();
+   const converted=[],corrections=[];
+   for(const r of rows.results||[]){
+     if(r.target_status==="done"&&r.target_final_message_id){if(await reopenForCorrection(env,r.attached_to))corrections.push(r.attached_to);}
+     else converted.push(await convertSteerToTask(env,r));
+   }
+   return json({ok:true,converted,corrections});
  }
  if(path==="/muse/control"&&request.method==="POST"){
    const rows=await env.DB.prepare("SELECT action,created_at FROM controls WHERE update_id=?").bind(body.update_id).all();
