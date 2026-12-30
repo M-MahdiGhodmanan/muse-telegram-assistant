@@ -17,7 +17,7 @@ def muse(path,method='POST',body=None,timeout=15):
 def show(result): print(json.dumps(result[1],ensure_ascii=False))
 if __name__=='__main__':
     cmd=sys.argv[1] if len(sys.argv)>1 else 'stats'
-    if cmd in ('draft-flag','miniapp-flag','widget-flag','ai-flag','parallel-flag','steer-flag'): show(muse('/muse/'+cmd,body={'enabled':sys.argv[2] in ('1','on','true')}))
+    if cmd in ('draft-flag','miniapp-flag','widget-flag','ai-flag','parallel-flag','steer-flag','router-flag'): show(muse('/muse/'+cmd,body={'enabled':sys.argv[2] in ('1','on','true')}))
     elif cmd=='stats': print(json.dumps(muse('/muse/stats','GET')[1],ensure_ascii=False))
     elif cmd=='pull': print(json.dumps(muse('/muse/pull')[1],ensure_ascii=False))
     elif cmd=='ack': print(json.dumps(muse('/muse/ack',body={'update_id':int(sys.argv[2]),'lease_token':sys.argv[3]})[1],ensure_ascii=False))
@@ -66,5 +66,8 @@ if __name__=='__main__':
         ids=[s['update_id'] for s in result.get('steers',[])]
         if ids: muse('/muse/steer',body={'update_id':int(sys.argv[2]),'ack_ids':ids})
     elif cmd=='steer-repair': print(json.dumps(muse('/muse/steer-repair')[1],ensure_ascii=False))
+    elif cmd=='worker-memory-list': print(json.dumps(muse('/muse/worker-memory',body={'action':'list'})[1],ensure_ascii=False))
+    elif cmd=='worker-memory-set': print(json.dumps(muse('/muse/worker-memory',body={'action':'set','category':sys.argv[2],'key':sys.argv[3],'value':' '.join(sys.argv[4:])})[1],ensure_ascii=False))
+    elif cmd=='worker-memory-delete': print(json.dumps(muse('/muse/worker-memory',body={'action':'delete','key':sys.argv[2]})[1],ensure_ascii=False))
     elif cmd=='control': print(json.dumps(muse('/muse/control',body={'update_id':int(sys.argv[2])})[1],ensure_ascii=False))
-    else: print('usage: stats|pull|ack <id> <lease>|stage <id> <1-7> [detail]|summary <id> <short clean English title, no trailing ellipsis>|subtask <id> <short subtask text, no trailing ellipsis>|draft <id> (text on stdin)|draft-flag on|off|finalize <id> [--html|--rich] [--no-quick] (text on stdin)|delete-status <id>|context <id>|control <id>|reminder-create <due_iso> <reminder|channel_post> <text>|reminder-list|reminder-cancel <id>|reminder-edit <id> <due_iso|-> [text]|reminders-run|checklist-create <title> <items,comma>|checklist-list|checklist-toggle <id> <index>|checklist-delete <id>|topics [ensure|list]|dashboard|ai-flag on|off|ai-test title|summary|translate [text]|parallel-flag on|off|miniapp-flag on|off|miniapp-menu|steer-flag on|off|sessions|steer <id>|steer-repair')
+    else: print('usage: stats|pull|ack <id> <lease>|stage <id> <1-7> [detail]|summary <id> <short clean English title, no trailing ellipsis>|subtask <id> <short subtask text, no trailing ellipsis>|draft <id> (text on stdin)|draft-flag on|off|finalize <id> [--html|--rich] [--no-quick] (text on stdin)|delete-status <id>|context <id>|control <id>|reminder-create <due_iso> <reminder|channel_post> <text>|reminder-list|reminder-cancel <id>|reminder-edit <id> <due_iso|-> [text]|reminders-run|checklist-create <title> <items,comma>|checklist-list|checklist-toggle <id> <index>|checklist-delete <id>|topics [ensure|list]|dashboard|ai-flag on|off|ai-test title|summary|translate [text]|parallel-flag on|off|miniapp-flag on|off|miniapp-menu|steer-flag on|off|sessions|steer <id>|steer-repair|router-flag on|off (kill switch; router is on by default)|worker-memory-list|worker-memory-set <category> <key> <value>|worker-memory-delete <key>')
