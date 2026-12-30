@@ -1,0 +1,275 @@
+// Behavioral harness for the Worker-AI router: runs the generated worker.js
+// locally with mocked Clef 2 / GPT-OSS 120B models, a mocked Telegram API,
+// and an in-memory SQLite database standing in for D1. All fixture data is
+// fictional and generic; no real bot identity appears anywhere.
+import {DatabaseSync} from "node:sqlite";
+
+let failures=0,caseNo=0;
+function check(name,cond){
+  if(cond)console.log("PASS "+name);
+  else{failures++;console.log("FAIL "+name);}
+}
+const SCHEMA=`
+CREATE TABLE updates (update_id INTEGER PRIMARY KEY,kind TEXT NOT NULL,status TEXT NOT NULL,payload TEXT,summary TEXT,status_message_id INTEGER,current_stage INTEGER NOT NULL DEFAULT 3,stage_detail TEXT,details_expanded INTEGER NOT NULL DEFAULT 0,spinner_frame INTEGER NOT NULL DEFAULT 0,status_lock_until INTEGER NOT NULL DEFAULT 0,status_failures INTEGER NOT NULL DEFAULT 0,status_sig TEXT,status_edits INTEGER NOT NULL DEFAULT 0,lease_token TEXT,lease_until INTEGER,attempts INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,draft_id INTEGER,draft_state TEXT,draft_updated_at INTEGER,draft_hash TEXT,draft_text TEXT);
+CREATE TABLE bot_messages (message_id INTEGER PRIMARY KEY,update_id INTEGER,role TEXT NOT NULL,text TEXT NOT NULL,reply_to_message_id INTEGER,created_at INTEGER NOT NULL);
+CREATE TABLE menu_state (message_id INTEGER PRIMARY KEY,page TEXT NOT NULL,signature TEXT NOT NULL,updated_at INTEGER NOT NULL);
+CREATE TABLE settings (key TEXT PRIMARY KEY,value TEXT);
+CREATE TABLE controls (update_id INTEGER PRIMARY KEY,action TEXT NOT NULL,created_at INTEGER NOT NULL);
+`;
+const clef=(choice,confidence)=>({answers:{route:{choice,confidence,probabilities:{simple:0.1,ambiguous:0.1,agent:0.1,[choice]:confidence}}}});
+const gpt=text=>({choices:[{message:{content:text}}]});
+async function makeEnv(clefQueue=[],gptQueue=[]){
+  const db=new DatabaseSync(":memory:");
+  db.exec(SCHEMA);
+  const sent=[],queue=[],aiCalls=[];
+  let mid=1000;
+  globalThis.fetch=async(url,opts={})=>{
+    const method=String(url).split("/").pop();
+    const body=opts.body?JSON.parse(opts.body):{};
+    const rec={method,body};
+    sent.push(rec);
+    let result=true;
+    if(method==="sendMessage"){result={message_id:++mid};rec.message_id=mid;}
+    if(method==="getMe")result={id:0,has_topics_enabled:false};
+    return {ok:true,json:async()=>({ok:true,result})};
+  };
+  const wrap=sql=>({
+    bind:(...args)=>({
+      run:async()=>{const r=db.prepare(sql).run(...args);return {meta:{changes:Number(r.changes),last_row_id:Number(r.lastInsertRowid)}};},
+      first:async()=>db.prepare(sql).get(...args)||null,
+      all:async()=>({results:db.prepare(sql).all(...args)}),
+    }),
+    run:async()=>{const r=db.prepare(sql).run();return {meta:{changes:Number(r.changes),last_row_id:Number(r.lastInsertRowid)}};},
+    first:async()=>db.prepare(sql).get()||null,
+    all:async()=>({results:db.prepare(sql).all()}),
+  });
+  const env={
+    DB:{prepare:wrap},
+    INBOX_QUEUE:{send:async m=>{queue.push(m);}},
+    TELEGRAM_BOT_TOKEN:"test-token",
+    AI:{run:async(model,opts)=>{
+      aiCalls.push({model,opts});
+      if(model.includes("clef")){
+        const next=clefQueue.shift();
+        if(next instanceof Error)throw next;
+        if(next===undefined)throw new Error("no mock clef response queued");
+        return next;
+      }
+      if(model.includes("gpt-oss")){
+        const next=gptQueue.shift();
+        if(next instanceof Error)throw next;
+        if(next===undefined)throw new Error("no mock gpt response queued");
+        return next;
+      }
+      return {response:"Test title"};
+    }},
+  };
+  const worker=(await import("../src/worker/worker.js?case="+(++caseNo))).default;
+  const webhook=async update=>{
+    const req=new Request("https://example.test/telegram/CHANGE_ME_RANDOM_PATH",{method:"POST",headers:{"x-telegram-bot-api-secret-token":"CHANGE_ME_WEBHOOK_SECRET","content-type":"application/json"},body:JSON.stringify(update)});
+    const resp=await worker.fetch(req,env);
+    return {status:resp.status,body:await resp.json().catch(()=>({}))};
+  };
+  const muse=async(path,body={},auth="CHANGE_ME_PULL_SECRET")=>{
+    const req=new Request("https://example.test"+path,{method:"POST",headers:{authorization:"Bearer "+auth,"content-type":"application/json"},body:JSON.stringify(body)});
+    const resp=await worker.fetch(req,env);
+    return {status:resp.status,body:await resp.json().catch(()=>({}))};
+  };
+  const msg=(update_id,text,extra={})=>({update_id,message:{message_id:update_id*10,from:{id:0},chat:{id:0,type:"private"},text,...extra}});
+  const get=(sql,...args)=>db.prepare(sql).get(...args);
+  const all=(sql,...args)=>db.prepare(sql).all(...args);
+  const clefCalls=()=>aiCalls.filter(c=>c.model.includes("clef"));
+  const gptCalls=()=>aiCalls.filter(c=>c.model.includes("gpt-oss"));
+  const labelSent=()=>sent.find(s=>s.method==="sendMessage"&&String(s.body.text||"").includes("worker generated"));
+  const tasks=()=>all("SELECT * FROM updates WHERE kind='task' ORDER BY update_id");
+  return {db,env,sent,queue,aiCalls,webhook,muse,msg,get,all,clefCalls,gptCalls,labelSent,tasks};
+}
+
+// 1) High-confidence simple answer: memory split, exactly 5 recent messages,
+//    label without button, 7-day storage, reply escalation original-only.
+{
+  const h=await makeEnv([clef("simple",0.92)],[gpt("پاسخ نمونه ورکر")]);
+  await h.muse("/muse/worker-memory",{action:"set",category:"identity",key:"name",value:"Fictional Assistant"});
+  await h.muse("/muse/worker-memory",{action:"set",category:"routing_guidance",key:"notes",value:"Fictional routing note"});
+  for(let i=1;i<=7;i++)h.db.prepare("INSERT INTO bot_messages(message_id,role,text,created_at) VALUES(?,?,?,?)").run(i,i%2?"owner":"assistant","recent-"+i,Date.now());
+  const r=await h.webhook(h.msg(1,"پایتخت ژاپن کجاست؟"));
+  check("high: router handled",r.body.router===true);
+  const sent=h.labelSent();
+  check("high: label 92%",!!sent&&sent.body.text.includes("worker generated · 92%"));
+  check("high: no button",!!sent&&!sent.body.reply_markup);
+  check("high: label only under answer",!!sent&&sent.body.text==="پاسخ نمونه ورکر\n\n<i>worker generated · 92%</i>");
+  check("high: clef state has routing guidance",h.clefCalls()[0].opts.state.includes("Fictional routing note"));
+  check("high: gpt system has identity",h.gptCalls()[0].opts.messages[0].content.includes("Fictional Assistant"));
+  const gptUser=h.gptCalls()[0].opts.messages[1].content;
+  check("high: exactly 5 recent",gptUser.includes("recent-7")&&gptUser.includes("recent-3")&&!gptUser.includes("recent-2")&&!gptUser.includes("recent-1"));
+  const rt=h.get("SELECT * FROM router_tasks WHERE original_update_id=1");
+  check("high: stored 7 days",!!rt&&Math.abs((rt.expires_at-rt.created_at)-7*86400000)<5000);
+  const workerMid=sent.message_id;
+  const esc=await h.webhook(h.msg(2,"ایجنت",{reply_to_message:{message_id:workerMid,from:{id:0,is_bot:true},text:sent.body.text}}));
+  check("reply: escalated",esc.body.router_escalated===true);
+  const t=h.tasks();
+  check("reply: exactly one task",t.length===1);
+  check("reply: payload is original only",t.length===1&&JSON.parse(t[0].payload).message.text==="پایتخت ژاپن کجاست؟"&&!t[0].payload.includes("پاسخ نمونه ورکر"));
+  const ctx=await h.muse("/muse/context",{update_id:2});
+  check("reply: context excludes worker answer",!JSON.stringify(ctx.body).includes("پاسخ نمونه ورکر"));
+  const dup=await h.webhook(h.msg(3,"ایجنت",{reply_to_message:{message_id:workerMid,from:{id:0,is_bot:true},text:sent.body.text}}));
+  check("reply: duplicate ignored",dup.body.router_escalated===true&&h.tasks().length===1);
+}
+
+// 2) Middle band: button shown, click escalates once, button removed.
+{
+  const h=await makeEnv([clef("ambiguous",0.72)],[gpt("Maybe this one.")]);
+  await h.webhook(h.msg(1,"What is the best programming language?"));
+  const sent=h.labelSent();
+  check("mid: label 72% with button",!!sent&&sent.body.text.includes("worker generated · 72%")&&sent.body.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data==="routeragent:1");
+  const cb=id=>({update_id:id,callback_query:{id:"cb"+id,from:{id:0},data:"routeragent:1",message:{message_id:sent.message_id,chat:{id:0,type:"private"},text:sent.body.text}}});
+  await h.webhook(cb(2));
+  check("mid: button escalates once",h.tasks().length===1&&JSON.parse(h.tasks()[0].payload).message.text==="What is the best programming language?");
+  check("mid: button removed",h.sent.some(s=>s.method==="editMessageReplyMarkup"));
+  await h.webhook(cb(3));
+  check("mid: duplicate click ignored",h.tasks().length===1);
+}
+
+// 3) Low confidence and agent choice escalate; answer model not called.
+{
+  const h=await makeEnv([clef("simple",0.5),clef("agent",0.95)],[]);
+  await h.webhook(h.msg(1,"An obscure question"));
+  await h.webhook(h.msg(2,"Check my email"));
+  check("low/agent: both escalate",h.tasks().length===2);
+  check("low/agent: gpt never called",h.gptCalls().length===0);
+  check("low/agent: no worker label",!h.labelSent());
+}
+
+// 4) Probabilities-only Clef output is parsed.
+{
+  const h=await makeEnv([{answers:{route:{choice:"simple",probabilities:{simple:0.88,ambiguous:0.1,agent:0.02}}}}],[gpt("Paris.")]);
+  await h.webhook(h.msg(1,"What is the capital of France?"));
+  const sent=h.labelSent();
+  check("probs: label 88% no button",!!sent&&sent.body.text.includes("worker generated · 88%")&&!sent.body.reply_markup);
+}
+
+// 5) Model failures escalate silently.
+{
+  const h=await makeEnv([new Error("clef down"),clef("simple",0.9),{answers:{route:{choice:"simple"}}}],[{response:"wrong shape"}]);
+  await h.webhook(h.msg(1,"First simple question"));
+  await h.webhook(h.msg(2,"Second simple question"));
+  await h.webhook(h.msg(3,"Third simple question"));
+  check("errors: all escalate to agent",h.tasks().length===3);
+  check("errors: no worker label shown",!h.labelSent());
+}
+
+// 6) Hard guard: sensitive, live, and credential requests never reach models.
+{
+  const h=await makeEnv([],[]);
+  await h.webhook(h.msg(1,"برای سردردم چه دارویی بخورم؟"));
+  await h.webhook(h.msg(2,"What is the live price of gold?"));
+  await h.webhook(h.msg(3,"What is my password for the bank?"));
+  check("guard: all escalate",h.tasks().length===3);
+  check("guard: no model calls",h.clefCalls().length===0&&h.gptCalls().length===0);
+}
+
+// 7) Rule intents without models; cancel rule.
+{
+  const h=await makeEnv([],[]);
+  await h.webhook(h.msg(1,"وضعیت"));
+  const sent=h.labelSent();
+  check("rule: status page with 100% label",!!sent&&sent.body.text.includes("worker generated · 100%"));
+  check("rule: no model calls",h.aiCalls.length===0);
+  await h.webhook(h.msg(2,"لغو کن"));
+  check("rule: cancel handled without task",h.tasks().length===0);
+}
+
+// 8) Bypass prefixes go straight to the agent, prefix stripped.
+{
+  const h=await makeEnv([],[]);
+  await h.webhook(h.msg(1,"agent: What is the capital of France?"));
+  await h.webhook(h.msg(2,"ایجنت: پایتخت فرانسه کجاست؟"));
+  await h.webhook(h.msg(3,"new task: summarize this"));
+  const texts=h.tasks().map(t=>JSON.parse(t.payload).message.text);
+  check("bypass: three agent tasks stripped",texts.length===3&&texts[0]==="What is the capital of France?"&&texts[1]==="پایتخت فرانسه کجاست؟"&&texts[2]==="summarize this");
+  check("bypass: no model calls",h.clefCalls().length===0&&h.gptCalls().length===0);
+}
+
+// 9) Voice and photo go straight to the agent.
+{
+  const h=await makeEnv([],[]);
+  await h.webhook({update_id:1,message:{message_id:10,from:{id:0},chat:{id:0,type:"private"},voice:{file_id:"v1"}}});
+  await h.webhook({update_id:2,message:{message_id:20,from:{id:0},chat:{id:0,type:"private"},photo:[{file_id:"p1"}]}});
+  check("media: both agent tasks",h.tasks().length===2);
+  check("media: no router model calls",h.clefCalls().length===0&&h.gptCalls().length===0);
+}
+
+// 10) Feature flag off restores exact baseline behavior: no model calls, no
+//     labels/buttons, no rule intents, no agent: bypass, no escalation.
+{
+  const h=await makeEnv([],[]);
+  const off=await h.muse("/muse/router-flag",{enabled:false});
+  check("kill: flag off accepted",off.body.worker_router_enabled===false);
+  // Seed a pre-existing worker answer from when the flag was on.
+  await h.webhook(h.msg(1,"/help"));
+  const help=h.sent.find(s=>s.method==="sendMessage"&&String(s.body.text||"").includes("Quick commands"));
+  check("kill: help has no router mention",!!help&&!help.body.text.includes("worker generated"));
+  await h.webhook(h.msg(2,"What is the capital of France?"));
+  await h.webhook(h.msg(3,"status"));
+  await h.webhook(h.msg(4,"agent: What is the capital of France?"));
+  const texts=h.tasks().map(t=>JSON.parse(t.payload).message?.text);
+  check("kill: simple, rule, and bypass texts are plain tasks",texts.length===3&&texts[1]==="status"&&texts[2]==="agent: What is the capital of France?");
+  check("kill: no router model calls or labels",h.clefCalls().length===0&&h.gptCalls().length===0&&!h.labelSent());
+  h.db.exec("CREATE TABLE IF NOT EXISTS router_tasks(original_update_id INTEGER PRIMARY KEY,worker_message_id INTEGER UNIQUE,original_message_id INTEGER,original_text TEXT NOT NULL,thread_id INTEGER,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,escalated_at INTEGER,escalated_update_id INTEGER)");
+  h.db.prepare("INSERT INTO router_tasks VALUES(?,?,?,?,?,?,?,?,?)").run(99,555,990,"Old question",null,Date.now(),Date.now()+86400000,null,null);
+  const before=h.tasks().length;
+  const reply=await h.webhook(h.msg(5,"ایجنت",{reply_to_message:{message_id:555,from:{id:0,is_bot:true},text:"Old worker answer"}}));
+  check("kill: reply is ordinary task, no escalation",!reply.body.router_escalated&&h.tasks().length===before+1&&!h.get("SELECT escalated_at FROM router_tasks WHERE original_update_id=99").escalated_at);
+  await h.webhook({update_id:6,callback_query:{id:"cb6",from:{id:0},data:"routeragent:99",message:{message_id:555,chat:{id:0,type:"private"},text:"Old worker answer"}}});
+  check("kill: stale button does not escalate",!h.get("SELECT escalated_at FROM router_tasks WHERE original_update_id=99").escalated_at);
+}
+
+// 11) Worker memory: structured categories, forbidden rejection, auth.
+{
+  const h=await makeEnv([],[]);
+  const okId=await h.muse("/muse/worker-memory",{action:"set",category:"identity",key:"name",value:"Fictional Assistant"});
+  check("memory: structured identity allowed",okId.body.ok===true&&okId.body.structured===true);
+  const okFree=await h.muse("/muse/worker-memory",{action:"set",category:"preferences",key:"units",value:"metric"});
+  check("memory: free-form category allowed",okFree.body.ok===true);
+  const badCat=await h.muse("/muse/worker-memory",{action:"set",category:"medical",key:"notes",value:"x"});
+  check("memory: forbidden category rejected",badCat.status===400&&badCat.body.error==="forbidden_category");
+  const badVal=await h.muse("/muse/worker-memory",{action:"set",category:"general",key:"note",value:"password: hunter2"});
+  check("memory: credential value rejected",badVal.status===400&&badVal.body.error==="forbidden_category");
+  const noAuth=await h.muse("/muse/worker-memory",{action:"list"},"wrong-secret");
+  check("memory: auth required",noAuth.status===401);
+  const list=await h.muse("/muse/worker-memory",{action:"list"});
+  check("memory: list shows entries",list.body.entries.length===2);
+}
+
+// 12) Expired escalation window and ordinary follow-up replies.
+{
+  const h=await makeEnv([clef("simple",0.9)],[gpt("Short answer.")]);
+  await h.webhook(h.msg(1,"What is 12 x 8?"));
+  const sent=h.labelSent();
+  h.db.prepare("UPDATE router_tasks SET expires_at=? WHERE original_update_id=1").run(Date.now()-1000);
+  const esc=await h.webhook(h.msg(2,"agent",{reply_to_message:{message_id:sent.message_id,from:{id:0,is_bot:true},text:sent.body.text}}));
+  check("expiry: late escalation ignored",esc.body.router_escalated===true&&h.tasks().length===0);
+  await h.webhook(h.msg(3,"Explain more please",{reply_to_message:{message_id:sent.message_id,from:{id:0,is_bot:true},text:sent.body.text}}));
+  check("follow-up: ordinary reply is a new task",h.tasks().length===1);
+}
+
+// 13) Six-question live checklist, mocked: 3 worker, 3 agent.
+{
+  const h=await makeEnv(
+    [clef("simple",0.95),clef("simple",0.9),clef("simple",0.99),clef("agent",0.9),clef("ambiguous",0.7)],
+    [gpt("Paris."),gpt("A happy chance discovery."),gpt("96."),gpt("It depends on the job.")]
+  );
+  await h.webhook(h.msg(1,"What is the capital of France?"));
+  await h.webhook(h.msg(2,"What does serendipity mean?"));
+  await h.webhook(h.msg(3,"What is 12 x 8?"));
+  await h.webhook(h.msg(4,"قیمت دلار امروز چنده؟"));
+  await h.webhook(h.msg(5,"Check my email"));
+  await h.webhook(h.msg(6,"What is the best programming language?"));
+  const labels=h.sent.filter(s=>s.method==="sendMessage"&&String(s.body.text||"").includes("worker generated"));
+  check("six: three worker answers plus middle band",labels.length===4);
+  check("six: dollar and email escalate",h.tasks().length===2);
+  check("six: best language has button",labels[3].body.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data==="routeragent:6");
+}
+
+console.log(failures===0?"ALL HARNESS CHECKS PASSED":failures+" HARNESS CHECKS FAILED");
+process.exit(failures===0?0:1);
