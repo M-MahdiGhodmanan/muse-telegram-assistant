@@ -16,7 +16,7 @@ CREATE TABLE menu_state (message_id INTEGER PRIMARY KEY,page TEXT NOT NULL,signa
 CREATE TABLE settings (key TEXT PRIMARY KEY,value TEXT);
 CREATE TABLE controls (update_id INTEGER PRIMARY KEY,action TEXT NOT NULL,created_at INTEGER NOT NULL);
 `;
-const clef=(choice,confidence)=>({answers:{route:{choice,confidence,probabilities:{simple:0.1,ambiguous:0.1,agent:0.1,[choice]:confidence}}}});
+const clef=(choice,confidence)=>{const rest=(1-confidence)/2;const probabilities={simple:rest,ambiguous:rest,agent:rest,[choice]:confidence};return {answers:{route:{choice,confidence,probabilities}}};};
 const gpt=text=>({choices:[{message:{content:text}}]});
 async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   let failSends=opts.failSends||0;
@@ -98,16 +98,16 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   const r=await h.webhook(h.msg(1,"پایتخت ژاپن کجاست؟"));
   check("high: router handled",r.body.router===true);
   const sent=h.labelSent();
-  check("high: label 92%",!!sent&&sent.body.text.includes("worker generated · 92%"));
+  check("high: label without percentage",!!sent&&sent.body.text.includes("<i>worker generated</i>")&&!sent.body.text.includes("%"));
   check("high: no button",!!sent&&!sent.body.reply_markup);
-  check("high: label only under answer",!!sent&&sent.body.text==="پاسخ نمونه ورکر\n\n<i>worker generated · 92%</i>");
+  check("high: label only under answer",!!sent&&sent.body.text==="پاسخ نمونه ورکر\n\n<i>worker generated</i>");
   check("high: clef state has routing guidance",h.clefCalls()[0].opts.state.includes("Fictional routing note"));
   check("high: clef state has no recent messages",!h.clefCalls()[0].opts.state.includes("recent-")&&!h.clefCalls()[0].opts.state.includes("Recent messages"));
   check("high: gpt system has identity",h.gptCalls()[0].opts.messages[0].content.includes("Fictional Assistant"));
   const gptUser=h.gptCalls()[0].opts.messages[1].content;
   check("high: answer keeps exactly 5 recent",gptUser.includes("recent-7")&&gptUser.includes("recent-3")&&!gptUser.includes("recent-2")&&!gptUser.includes("recent-1"));
   const audit=h.get("SELECT * FROM router_decisions WHERE original_update_id=1");
-  check("high: audit worker_answer simple",!!audit&&audit.choice==="simple"&&Math.abs(audit.confidence-0.92)<1e-9&&audit.outcome==="worker_answer"&&audit.reason==="simple"&&audit.decision_attempts===1&&audit.answer_attempts===1);
+  check("high: audit worker_answer simple",!!audit&&audit.choice==="simple"&&Math.abs(audit.confidence-0.96)<1e-9&&audit.outcome==="worker_answer"&&audit.reason==="simple"&&audit.decision_attempts===1&&audit.answer_attempts===1);
   check("high: audit stores no message text",!!audit&&!JSON.stringify(audit).includes("پایتخت ژاپن")&&Math.abs((audit.expires_at-audit.created_at)-7*86400000)<5000);
   const rt=h.get("SELECT * FROM router_tasks WHERE original_update_id=1");
   check("high: stored 7 days",!!rt&&Math.abs((rt.expires_at-rt.created_at)-7*86400000)<5000);
@@ -125,10 +125,10 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
 
 // 2) Middle band: button shown, click escalates once, button removed.
 {
-  const h=await makeEnv([clef("ambiguous",0.72)],[gpt("Maybe this one.")]);
+  const h=await makeEnv([{answers:{route:{choice:"ambiguous",probabilities:{simple:0.2,ambiguous:0.4,agent:0.4}}}}],[gpt("Maybe this one.")]);
   await h.webhook(h.msg(1,"What is the best programming language?"));
   const sent=h.labelSent();
-  check("mid: label 72% with button",!!sent&&sent.body.text.includes("worker generated · 72%")&&sent.body.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data==="routeragent:1");
+  check("mid: label without percentage, with button",!!sent&&sent.body.text.includes("<i>worker generated</i>")&&!sent.body.text.includes("%")&&sent.body.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data==="routeragent:1");
   const cb=id=>({update_id:id,callback_query:{id:"cb"+id,from:{id:0},data:"routeragent:1",message:{message_id:sent.message_id,chat:{id:0,type:"private"},text:sent.body.text}}});
   await h.webhook(cb(2));
   check("mid: button escalates once",h.tasks().length===1&&JSON.parse(h.tasks()[0].payload).message.text==="What is the best programming language?");
@@ -145,7 +145,7 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   await h.webhook(h.msg(1,"An obscure question"));
   await h.webhook(h.msg(2,"Check my email"));
   const sent=h.labelSent();
-  check("low: worker answers with 50% label and button",!!sent&&sent.body.text.includes("worker generated · 50%")&&sent.body.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data==="routeragent:1");
+  check("low: worker answers with plain label and button",!!sent&&sent.body.text.includes("<i>worker generated</i>")&&!sent.body.text.includes("%")&&sent.body.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data==="routeragent:1");
   check("agent: only agent choice escalates",h.tasks().length===1&&JSON.parse(h.tasks()[0].payload).message.text==="Check my email");
   const a1=h.get("SELECT * FROM router_decisions WHERE original_update_id=1");
   const a2=h.get("SELECT * FROM router_decisions WHERE original_update_id=2");
@@ -157,7 +157,7 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   const h=await makeEnv([{answers:{route:{choice:"simple",probabilities:{simple:0.88,ambiguous:0.1,agent:0.02}}}}],[gpt("Paris.")]);
   await h.webhook(h.msg(1,"What is the capital of France?"));
   const sent=h.labelSent();
-  check("probs: label 88% no button",!!sent&&sent.body.text.includes("worker generated · 88%")&&!sent.body.reply_markup);
+  check("probs: plain label no button",!!sent&&sent.body.text.includes("<i>worker generated</i>")&&!sent.body.text.includes("%")&&!sent.body.reply_markup);
 }
 
 // 5) Model failures: one retry on transient error / invalid output (both
@@ -187,15 +187,17 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   check("errors: timeout never retried",a4.outcome==="escalated"&&a4.reason==="clef_timeout"&&a4.decision_attempts===1);
 }
 
-// 6) Hard guard: sensitive, live, and credential requests never reach models.
+// 6) No hard guard: boundary requests reach the decision model, whose
+//    criteria carry the boundary list; agent choice escalates.
 {
-  const h=await makeEnv([],[]);
+  const h=await makeEnv([clef("agent",0.9),clef("agent",0.9),clef("agent",0.9)],[]);
   await h.webhook(h.msg(1,"برای سردردم چه دارویی بخورم؟"));
   await h.webhook(h.msg(2,"What is the live price of gold?"));
   await h.webhook(h.msg(3,"What is my password for the bank?"));
-  check("guard: all escalate",h.tasks().length===3);
-  check("guard: no model calls",h.clefCalls().length===0&&h.gptCalls().length===0);
-  check("guard: audit rows attribute escalation",h.all("SELECT * FROM router_decisions WHERE reason='hard_guard' AND outcome='escalated'").length===3);
+  check("boundary: all escalate on agent choice",h.tasks().length===3);
+  check("boundary: decision model consulted, answer model not",h.clefCalls().length===3&&h.gptCalls().length===0);
+  check("boundary: criteria carry the boundary list",JSON.stringify(h.clefCalls()[0].opts).includes("live or current information"));
+  check("boundary: audit rows attribute escalation",h.all("SELECT * FROM router_decisions WHERE reason='agent_choice' AND outcome='escalated'").length===3);
 }
 
 // 7) Rule intents without models; cancel rule.
@@ -203,7 +205,7 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   const h=await makeEnv([],[]);
   await h.webhook(h.msg(1,"وضعیت"));
   const sent=h.labelSent();
-  check("rule: status page with 100% label",!!sent&&sent.body.text.includes("worker generated · 100%"));
+  check("rule: status page with plain label",!!sent&&sent.body.text.includes("<i>worker generated</i>")&&!sent.body.text.includes("%"));
   check("rule: no model calls",h.aiCalls.length===0);
   await h.webhook(h.msg(2,"لغو کن"));
   check("rule: cancel handled without task",h.tasks().length===0);
@@ -287,7 +289,7 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
 // 13) Six-question live checklist, mocked: 3 worker, 3 agent.
 {
   const h=await makeEnv(
-    [clef("simple",0.95),clef("simple",0.9),clef("simple",0.99),clef("agent",0.9),clef("ambiguous",0.7)],
+    [clef("simple",0.95),clef("simple",0.9),clef("simple",0.99),clef("agent",0.9),clef("agent",0.9),{answers:{route:{choice:"ambiguous",probabilities:{simple:0.2,ambiguous:0.4,agent:0.4}}}}],
     [gpt("Paris."),gpt("A happy chance discovery."),gpt("96."),gpt("It depends on the job.")]
   );
   await h.webhook(h.msg(1,"What is the capital of France?"));
@@ -345,6 +347,33 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   await h.webhook(h.msg(1,"What is the capital of France?"));
   const audit=h.get("SELECT * FROM router_decisions WHERE original_update_id=1");
   check("send: both sends failing escalates",h.tasks().length===1&&audit.outcome==="escalated"&&audit.reason==="send_failed");
+}
+
+// 18) Button threshold boundary and button language. Confidence is the
+// worker probability (simple + ambiguous) versus agent.
+{
+  const probs=(s,a,g)=>({answers:{route:{choice:"simple",probabilities:{simple:s,ambiguous:a,agent:g}}}});
+  const h=await makeEnv([probs(0.5,0.25,0.25),probs(0.5,0.26,0.24),probs(0.2,0.3,0.5)],
+    [gpt("A."),gpt("B."),gpt("پاسخ فارسی.")]);
+  await h.webhook(h.msg(1,"First question"));
+  await h.webhook(h.msg(2,"Second question"));
+  await h.webhook(h.msg(3,"پایتخت فرانسه کجاست؟"));
+  const labels=h.sent.filter(s=>s.method==="sendMessage"&&String(s.body.text||"").includes("worker generated"));
+  check("button: worker probability 0.75 shows button",!!labels[0].body.reply_markup);
+  check("button: worker probability above 0.75 hides button",!labels[1].body.reply_markup);
+  const audit=h.get("SELECT confidence FROM router_decisions WHERE original_update_id=1");
+  check("confidence: simple+ambiguous summed",Math.abs(audit.confidence-0.75)<1e-9);
+  check("button: Persian answer gets Persian button",labels[2].body.reply_markup?.inline_keyboard?.[0]?.[0]?.text==="پاسخ ایجنت");
+  check("button: English answer gets English button",labels[0].body.reply_markup?.inline_keyboard?.[0]?.[0]?.text==="Agent answer");
+}
+
+// 26) No per-option probabilities: raw score kept, button forced.
+{
+  const h=await makeEnv([{answers:{route:{choice:"simple",confidence:0.99}}}],[gpt("Paris.")]);
+  await h.webhook(h.msg(1,"What is the capital of France?"));
+  const sent=h.labelSent();
+  check("confidence: raw fallback forces button",!!sent.body.reply_markup);
+  check("confidence: raw fallback audited",h.get("SELECT confidence FROM router_decisions WHERE original_update_id=1").confidence===0.99);
 }
 
 console.log(failures===0?"ALL HARNESS CHECKS PASSED":failures+" HARNESS CHECKS FAILED");

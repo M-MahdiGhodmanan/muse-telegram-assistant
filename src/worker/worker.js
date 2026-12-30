@@ -912,15 +912,16 @@ async function aiTranslate(env,text){
 //    swapping the answer model cannot change router behavior.
 // Mapping: the model choice is the escalation criterion. Simple and
 // ambiguous always get a worker answer; only agent escalates. Confidence
-// controls only the agent button: up to 0.85 answers with a button, above
-// 0.85 without. Under a worker answer there is only the small
-// "worker generated · NN%" label and, up to 0.85, the button. Recent chat
+// controls only the agent button: confidence is the probability the worker
+// can answer versus the agent (simple + ambiguous probabilities summed),
+// up to 0.75 answers with a button, above 0.75 without. The confidence
+// percentage itself is never displayed; under a worker answer there is only
+// the small "worker generated" label and, up to 0.75, the button. Recent chat
 // messages never enter the routing decision; they remain context for the
 // answer model only. Every router outcome is audit-logged in
 // router_decisions (choice, confidence, outcome, reason, attempt counts;
 // never the owner message text) with 7-day retention, so an escalation can
-// always be attributed to the agent choice, the hard guard, or a model
-// failure. Replying to a worker answer with an explicit agent request
+// always be attributed to the agent choice or a model failure. Replying to a worker answer with an explicit agent request
 // always works and is the primary route. The agent receives only the
 // original task, never the worker-generated answer. There is no internal
 // router budget; only Cloudflare limits apply. The decision model retries
@@ -957,12 +958,6 @@ function routerRuleIntent(text){
  for(const rule of ROUTER_RULES)for(const p of rule.patterns)if(p.test(t))return rule.intent;
  return null;
 }
-// Narrow deterministic guard for unambiguous hard-boundary requests. The
-// Clef criteria carry the full boundary list; this only catches requests
-// that must never depend on model judgment (credentials, live data, and
-// explicit sensitive-advice requests). Ordinary mentions (for example
-// translating the word "password") do not match.
-const ROUTER_HARD_GUARD=/(my|the) (password|api key|secret|token|credentials)\b|password (for|of) my|رمز عبورم|گذرواژه ام|توکنم|کلید api من|live (price|score|weather|news)|current (price|weather|news|exchange rate)|price (right now|today)|news today|(قیمت|نرخ).{0,24}(لحظه ای|امروز|الان)|دلار امروز|اخبار امروز|هوای امروز|should i (take|buy|sell|invest)|medical advice|legal advice|مشاوره (پزشکی|حقوقی|مالی)|چه دارویی بخورم|سرمایه گذاری کنم/iu;
 // Explicit agent-request detection for replies to a worker answer. Ordinary
 // follow-up replies (no agent request phrase) keep working as new messages.
 function routerAgentRequest(text){
@@ -1088,13 +1083,21 @@ function routerParseClefOutput(raw){
  if(!route||typeof route!=="object")throw new Error("clef_output_invalid");
  const choice=String(route.choice||route.value||route.answer||route.selected||"").trim().toLowerCase();
  if(!["simple","ambiguous","agent"].includes(choice))throw new Error("clef_choice_invalid");
- let confidence=Number(route.confidence??route.score);
- if(!Number.isFinite(confidence)){
-  const probs=route.probabilities||route.probs||null;
-  confidence=Number(probs?.[choice]);
+ // Confidence means the probability the worker can answer versus the
+ // agent: simple and ambiguous both answer from the worker, so their
+ // probabilities are summed (normalized). The raw winning-option score
+ // is unstable for identical input because mass splits between the two
+ // worker labels. Without per-option probabilities, keep the raw score
+ // and force the agent button so manual escalation stays visible.
+ const probs=route.probabilities||route.probs||null;
+ const ps=Number(probs?.simple),pa=Number(probs?.ambiguous),pg=Number(probs?.agent);
+ if([ps,pa,pg].every(v=>Number.isFinite(v)&&v>=0)&&(ps+pa+pg)>0){
+  return {choice,confidence:(ps+pa)/(ps+pa+pg),forceButton:false};
  }
+ let confidence=Number(route.confidence??route.score);
+ if(!Number.isFinite(confidence))confidence=Number(probs?.[choice]);
  if(!Number.isFinite(confidence)||confidence<0||confidence>1)throw new Error("clef_confidence_invalid");
- return {choice,confidence};
+ return {choice,confidence,forceButton:true};
 }
 async function routerDecide(env,text,memory){
  // Recent chat messages deliberately never enter the routing decision, so
@@ -1117,7 +1120,7 @@ async function routerDecide(env,text,memory){
    criteria:{
     simple:"The worker can answer alone, correctly and completely, from the message and the routing guidance.",
     ambiguous:"The worker can probably answer, but the request is vague, opinion-based, borderline, or its correctness is uncertain.",
-    agent:"The full agent is required: a hard boundary applies, or the worker cannot answer reliably.",
+    agent:"The full agent is required: tools or actions, files, private memory or personal data, account actions, complex scheduling, live or current information (prices, news, weather, scores), credentials or secrets, sensitive medical, legal, financial, or security topics, or the worker cannot answer reliably.",
    }}},
  }),15000,"clef_timeout");
  return routerParseClefOutput(r);
@@ -1208,7 +1211,7 @@ async function handleWorkerRouter(env,update,msg){
   await ensureSchema(env);
   const threadId=msg.message_thread_id||null;
   const intent=routerRuleIntent(text);
-  let answer=null,confidence=1,page=null;
+  let answer=null,confidence=1,page=null,forceButton=false;
   auditState={choice:intent?"rule":null,confidence:intent?1:null,decisionAttempts:0,answerAttempts:0};
   if(intent==="cancel"){
    // Dedupe first so a Telegram retry cannot cancel twice.
@@ -1225,10 +1228,6 @@ async function handleWorkerRouter(env,update,msg){
   }
   if(intent){page=intent;}
   else{
-   if(ROUTER_HARD_GUARD.test(text)){
-    await routerAudit(env,update.update_id,threadId,{...auditState,outcome:"escalated",reason:"hard_guard"});
-    return false;
-   }
    if(!await aiEnabled(env)){
     await routerAudit(env,update.update_id,threadId,{...auditState,outcome:"escalated",reason:"ai_disabled"});
     return false;
@@ -1243,8 +1242,8 @@ async function handleWorkerRouter(env,update,msg){
     await routerAudit(env,update.update_id,threadId,{...auditState,outcome:"escalated",reason:routerErrorReason(e,"decision")});
     return false;
    }
-   auditState.choice=decision.choice;auditState.confidence=decision.confidence;
-   confidence=decision.confidence;
+   auditState.choice=decision.choice;auditState.confidence=decision.confidence;forceButton=!!decision.forceButton;
+   confidence=decision.confidence;forceButton=!!decision.forceButton;
    // The model choice is the escalation criterion; confidence only
    // controls the agent button below.
    if(decision.choice==="agent"){
@@ -1268,7 +1267,7 @@ async function handleWorkerRouter(env,update,msg){
   if(!ins.meta||ins.meta.changes===0)return true;
   if(msg.message_id)await recordMessage(env,msg.message_id,"owner",text,null,update.update_id,threadId);
   await env.DB.prepare("INSERT OR IGNORE INTO router_tasks(original_update_id,original_message_id,original_text,thread_id,created_at,expires_at) VALUES(?,?,?,?,?,?)").bind(update.update_id,msg.message_id||null,text,threadId,now,now+7*86400000).run();
-  const label="<i>worker generated · "+Math.round(confidence*100)+"%</i>";
+  const label="<i>worker generated</i>";
   let sendBody,sendOpts,pageBody=null,replyMarkup=null;
   if(page){
    pageBody=await pageText(env,page);
@@ -1277,7 +1276,7 @@ async function handleWorkerRouter(env,update,msg){
    sendOpts={reply_markup:replyMarkup,...(threadId?{message_thread_id:threadId}:{}),...(msg.message_id?{reply_parameters:{message_id:msg.message_id}}:{})};
   }else{
    const fa=persianRatio(text)>0.3;
-   const mid=confidence<=0.85;
+   const mid=forceButton||confidence<=0.75;
    sendBody=esc(answer)+"\n\n"+label;
    sendOpts={
     ...(threadId?{message_thread_id:threadId}:{}),

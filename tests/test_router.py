@@ -18,8 +18,10 @@ def test_choice_is_escalation_criterion_confidence_controls_button():
     # Only the agent choice escalates; no confidence floor remains.
     assert 'if(decision.choice==="agent"){' in js
     assert "decision.confidence<0.6" not in js
-    assert "confidence<=0.85" in js
-    assert "worker generated · " in js
+    assert "confidence<=0.75" in js
+    assert "<i>worker generated</i>" in js
+    assert "ROUTER_HARD_GUARD" not in js and "hard_guard" not in js
+    assert "worker generated · " not in js
     assert "routeragent:" in js
 
 def test_decision_has_no_recent_context_answer_keeps_it():
@@ -34,7 +36,7 @@ def test_router_decision_audit_and_retry():
     js = read("src/worker/worker.js")
     assert "CREATE TABLE IF NOT EXISTS router_decisions" in js
     assert "DELETE FROM router_decisions WHERE expires_at<?" in js
-    for reason in ("agent_choice", "hard_guard", "ai_disabled",
+    for reason in ("agent_choice", "ai_disabled",
                    "send_failed", "clef_timeout", "answer_model_timeout"):
         assert reason in js
     # Audit stores decision metadata only, never the owner message text.

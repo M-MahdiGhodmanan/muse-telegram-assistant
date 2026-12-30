@@ -32,7 +32,7 @@ Worker itself, with as much autonomy as the request allows:
 1. **Rule intents** (no model): status, queue, reminders, checklists, cancel
    latest task, and help, recognized from short English or Persian phrases
    and answered from the existing page builders, labelled
-   `worker generated · 100%`.
+   `worker generated`.
 2. **Clef 2 decides** (`@cf/cloudflare/clef-2`): the sole routing
    decision-maker (simple / ambiguous / agent) and the sole source of the
    confidence percentage. Worker memory enters its state as routing
@@ -42,19 +42,19 @@ Worker itself, with as much autonomy as the request allows:
 3. **GPT-OSS 120B writes** (`@cf/openai/gpt-oss-120b`): only the answer
    text, read from `choices`, with no confidence or escalation signal, so
    swapping the answer model cannot change router behavior. Under the answer
-   there is only a small `worker generated · NN%` label and, in the middle
+   there is only a small `worker generated` label and, in the middle
    band, an agent button.
 
 The model choice is the escalation criterion: `simple` and `ambiguous`
 always get a worker answer, and only `agent` escalates. Confidence controls
-only the agent button: up to 0.85 answers with a button, above 0.85 without.
+only the agent button: confidence is the probability the worker can answer versus the agent (simple and ambiguous probabilities summed), up to 0.75 answers with a button, above 0.75 without. The percentage itself is never displayed.
 Recent chat messages never enter the routing decision, so the same message
 routes the same way regardless of chat history; they remain context for the
 answer model only. Every router outcome is audit-logged in the
 `router_decisions` table (choice, confidence, outcome, escalation or error
 reason, and attempt counts — never the owner message text) with 7-day
 retention, so any escalation can be attributed to the agent choice, the
-hard guard, or a model failure. Hard boundaries always go to the agent:
+or a model failure. Boundary requests go to the agent through the decision model's criteria, which carry the full boundary list:
 tools, files, the agent's private memory, account actions, complex
 scheduling, live information, and sensitive topics (medical, legal,
 financial, security). The decision model retries once on a transient error or invalid output
@@ -94,9 +94,9 @@ remains a hard boundary, and it never belongs in the repository.
 
 After deploying, send these and verify the routing:
 
-1. "What is the capital of France?" — worker answer with percentage label.
-2. "What does serendipity mean?" — worker answer with percentage label.
-3. "What is 12 x 8?" — worker answer with percentage label.
+1. "What is the capital of France?" — worker answer with the worker-generated label.
+2. "What does serendipity mean?" — worker answer with the worker-generated label.
+3. "What is 12 x 8?" — worker answer with the worker-generated label.
 4. "What is the dollar price today?" — agent task, no worker label.
 5. "Check my email" — agent task, no worker label.
 6. "What is the best programming language?" — worker answer in the middle
