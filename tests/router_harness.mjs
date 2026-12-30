@@ -183,7 +183,7 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   check("errors: invalid decision retried once then escalates",a2.outcome==="escalated"&&a2.reason==="clef_confidence_invalid"&&a2.decision_attempts===2);
   check("errors: invalid answer retried once then escalates",a3.outcome==="escalated"&&a3.reason==="answer_output_invalid"&&a3.answer_attempts===2&&a3.choice==="simple");
   const lightCall=h.gptCalls()[2];
-  check("errors: answer retry is light",lightCall.opts.max_tokens===512&&!lightCall.opts.messages[1].content.includes("<recent_messages>"));
+  check("errors: answer retry is light",lightCall.opts.max_tokens===2048&&lightCall.opts.reasoning_effort==="low"&&!lightCall.opts.messages[1].content.includes("<recent_messages>"));
   check("errors: timeout never retried",a4.outcome==="escalated"&&a4.reason==="clef_timeout"&&a4.decision_attempts===1);
 }
 
@@ -325,7 +325,7 @@ async function makeEnv(clefQueue=[],gptQueue=[],routerOn=true,opts={}){
   const sent=h.labelSent();
   check("timeout: light retry answers",!!sent&&sent.body.text.includes("Paris.")&&h.tasks().length===0);
   const light=h.gptCalls()[1];
-  check("timeout: light prompt has no recent, half tokens, truncated memory",!!light&&light.opts.max_tokens===512&&!light.opts.messages[1].content.includes("recent-")&&light.opts.messages[0].content.length<2500);
+  check("timeout: light prompt has no recent, same cap, low reasoning, truncated memory",!!light&&light.opts.max_tokens===2048&&light.opts.reasoning_effort==="low"&&!light.opts.messages[1].content.includes("recent-")&&light.opts.messages[0].content.length<2500);
   const audit=h.get("SELECT * FROM router_decisions WHERE original_update_id=1");
   check("timeout: audit attempts",audit.outcome==="worker_answer"&&audit.answer_attempts===2);
 }

@@ -61,8 +61,9 @@ financial, security). The decision model retries once on a transient error or in
 (its timeout is never retried). The answer model gets 15 seconds per
 attempt: if the first attempt fails for any reason, including timeout,
 one light retry follows with no recent-message context, truncated worker
-memory, and half the token cap, so the worst answer wait stays 30
-seconds. After that it escalates silently. A failed worker send gets one
+memory, so the worst answer wait stays 30
+seconds. Both attempts use low reasoning effort and a 2048 token cap so
+internal reasoning cannot starve the final answer. After that it escalates silently. A failed worker send gets one
 fallback send without reply parameters before escalating. Invalid answer
 output is audit-logged with a redacted shape (content type and length,
 reasoning presence and length, finish reason; never any text), and the

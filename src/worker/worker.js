@@ -930,7 +930,7 @@ async function aiTranslate(env,text){
 // once on a transient error or invalid output (its timeout is not retried).
 // The answer model gets 15s per attempt: if the first attempt fails for any
 // reason, including timeout, one light retry follows with no recent-message
-// context, truncated worker memory, and half the token cap, so the worst
+// context and truncated worker memory, so the worst
 // answer wait stays 30s. After that it escalates silently to the agent and
 // is logged internally only. A failed worker send gets one fallback send
 // without reply parameters before escalating.
@@ -1180,7 +1180,9 @@ function routerParseAnswerOutput(raw){
 }
 async function routerWriteAnswer(env,text,threadId,memory,light=false){
  // Light retry: no recent-message context, truncated worker memory, and
- // half the token cap, so a stuck first attempt gets a cheaper second one.
+ // so a stuck first attempt gets a cheaper second one. Both attempts use
+ // low reasoning effort and a 2048 token cap: reasoning and final text
+ // share the cap, and a halved cap starved the final answer live.
  const recent=light?"":await routerRecentContext(env,threadId);
  const style=light?String(memory.style||"").slice(0,1000):memory.style;
  const system=[
@@ -1195,7 +1197,7 @@ async function routerWriteAnswer(env,text,threadId,memory,light=false){
  const user=(light?"":"<recent_messages>\n"+(recent||"(none)")+"\n</recent_messages>\n")+"<msg>\n"+String(text).slice(0,4000)+"\n</msg>";
  const r=await routerWithTimeout(env.AI.run(AI_ROUTER_ANSWER_MODEL,{
   messages:[{role:"system",content:system},{role:"user",content:user}],
-  max_tokens:light?512:1024,temperature:0.2,
+  max_tokens:2048,temperature:0.2,reasoning_effort:"low",
  }),15000,"answer_model_timeout");
  return routerParseAnswerOutput(r);
 }

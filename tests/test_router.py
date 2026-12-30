@@ -52,7 +52,8 @@ def test_router_decision_audit_and_retry():
     # failure including timeout; worst answer wait stays 30s.
     answer = js[js.index("async function routerWriteAnswer"):js.index("async function escalateRouterTask")]
     assert '}),15000,"answer_model_timeout")' in answer
-    assert "max_tokens:light?512:1024" in answer
+    assert "max_tokens:2048" in answer
+    assert 'reasoning_effort:"low"' in answer
     assert "routerWriteAnswer(env,text,threadId,memory,true)" in answer
     # A failed worker send gets one fallback without reply parameters.
     assert "delete fallbackOpts.reply_parameters" in js
