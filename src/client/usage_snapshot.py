@@ -14,8 +14,15 @@ import subprocess
 import sys
 import time
 
-BASE = os.environ.get('BOT_HOME',os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, BASE)
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+_env_home = os.environ.get('BOT_HOME', '').strip()
+BASE = os.path.abspath(os.path.expanduser(_env_home)) if _env_home else _SCRIPT_DIR
+# client.py/config may live next to this script (skill layout) even when
+# BOT_HOME points at the bot home; make both importable and let client.py
+# resolve the config with its own warning.
+for _d in (BASE, _SCRIPT_DIR):
+    if _d not in sys.path:
+        sys.path.insert(0, _d)
 from client import muse  # noqa: E402
 
 STAMP = os.path.join(BASE, 'usage-snapshot.stamp')

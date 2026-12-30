@@ -39,7 +39,13 @@ chmod 600 "$BOT_HOME/config.json"
 
 - همه اسکریپت‌ها این چیدمان تخت را می‌خواهند: `config.json` و
   `client.py` و `ingest.py` و `deploy.py` و `build_worker.py` و
-  `worker.js` تولیدشده، همه با هم داخل `$BOT_HOME`.
+  `worker.js` تولیدشده، همه با هم داخل `$BOT_HOME`. صف محلی همیشه
+  `$BOT_HOME/telegram-queue` است. اگر اسکریپت‌ها به‌جای آن داخل زیرپوشه
+  `cloudflare/` از خانه بات باشند (چیدمان اسکیل)، ingest همچنان صف را در
+  خانه بات می‌نویسد، هرگز در `cloudflare/telegram-queue`؛ اگر `BOT_HOME`
+  به پوشه `cloudflare` اشاره کند با هشدار واضح به پوشه والد اصلاح می‌شود و
+  هر ناهماهنگی دیگری بین مسیر صف و مسیر مورد انتظار پردازشگر روی stderr و
+  در نتیجه JSON ingest (فیلد `warnings`) هشدار داده می‌شود.
 
 - این فایل در گیت نادیده گرفته می‌شود و فقط روی دستگاه خودتان می‌ماند.
 - همه مقادیر `CHANGE_ME` و `YOUR_` را پر کنید.

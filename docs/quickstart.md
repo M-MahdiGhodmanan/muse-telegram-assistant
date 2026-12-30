@@ -37,7 +37,14 @@ chmod 600 "$BOT_HOME/config.json"
 
 - All scripts expect this flat layout: `config.json`, `client.py`,
   `ingest.py`, `deploy.py`, `build_worker.py` and the generated
-  `worker.js` together in `$BOT_HOME`.
+  `worker.js` together in `$BOT_HOME`. The local queue is always
+  `$BOT_HOME/telegram-queue`. If the scripts instead live in a
+  `cloudflare/` subdirectory of the bot home (the skill layout), ingest
+  still writes the queue to the bot home, never to
+  `cloudflare/telegram-queue`; a `BOT_HOME` pointing at the `cloudflare`
+  directory is corrected to its parent with a loud warning, and any other
+  queue-path mismatch with the processor's expected path is warned about
+  on stderr and in ingest's JSON result (`warnings`).
 
 - The file is git-ignored, so it stays on your machine only.
 - Fill in every `CHANGE_ME` / `YOUR_` value. Build and deploy refuse

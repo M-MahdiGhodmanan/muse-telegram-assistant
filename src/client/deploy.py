@@ -1,5 +1,10 @@
 import base64, gzip, json, os, subprocess, sys
-base=os.environ.get('BOT_HOME',os.path.dirname(os.path.abspath(__file__)))
+_script_dir=os.path.dirname(os.path.abspath(__file__))
+_env_home=os.environ.get('BOT_HOME','').strip()
+base=os.path.abspath(os.path.expanduser(_env_home)) if _env_home else _script_dir
+if not os.path.exists(os.path.join(base,'config.json')) and os.path.exists(os.path.join(_script_dir,'config.json')):
+    print('WARNING: no config.json under BOT_HOME (%s); using the config next to deploy.py (%s). Check BOT_HOME.'%(base,_script_dir),file=sys.stderr)
+    base=_script_dir
 cfg=json.load(open(os.path.join(base,'config.json')))
 def _placeholder_problems(cfg):
     probs=[]

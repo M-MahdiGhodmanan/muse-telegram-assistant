@@ -1,6 +1,15 @@
 #!/usr/bin/env python3
 import json, os, subprocess, sys
-BASE=os.environ.get('BOT_HOME',os.path.dirname(os.path.abspath(__file__)))
+# Config resolution: BOT_HOME wins when it actually holds config.json;
+# otherwise fall back to the script directory (skill layout keeps config
+# next to the scripts under <bot-home>/cloudflare/) with a loud warning
+# instead of crashing or silently reading the wrong installation.
+_SCRIPT_DIR=os.path.dirname(os.path.abspath(__file__))
+_env_home=os.environ.get('BOT_HOME','').strip()
+BASE=os.path.abspath(os.path.expanduser(_env_home)) if _env_home else _SCRIPT_DIR
+if not os.path.exists(os.path.join(BASE,'config.json')) and os.path.exists(os.path.join(_SCRIPT_DIR,'config.json')):
+    print('WARNING: no config.json under BOT_HOME (%s); using the config next to client.py (%s). Check BOT_HOME.'%(BASE,_SCRIPT_DIR),file=sys.stderr)
+    BASE=_SCRIPT_DIR
 CFG=json.load(open(os.path.join(BASE,'config.json')))
 def call(path,method='GET',body=None,headers=None,timeout=15):
     # Every curl-config value is JSON-escaped: quotes/newlines in config

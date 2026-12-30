@@ -15,7 +15,15 @@ sessions (parallel_enabled=false) ship disabled; see docs/features.md matrix.
 """
 import hashlib, json, os, secrets, stat, sys
 # Directory containing config.json (git-ignored). Override with BOT_HOME.
-base=os.environ.get('BOT_HOME',os.path.dirname(os.path.abspath(__file__)))
+# If BOT_HOME holds no config.json but one sits next to this script (skill
+# layout: scripts under <bot-home>/cloudflare/), use that with a loud
+# warning instead of generating a placeholder config in the wrong place.
+_script_dir=os.path.dirname(os.path.abspath(__file__))
+_env_home=os.environ.get('BOT_HOME','').strip()
+base=os.path.abspath(os.path.expanduser(_env_home)) if _env_home else _script_dir
+if not os.path.exists(os.path.join(base,'config.json')) and os.path.exists(os.path.join(_script_dir,'config.json')):
+    print('WARNING: no config.json under BOT_HOME (%s); using the config next to build_worker.py (%s). Check BOT_HOME.'%(base,_script_dir),file=sys.stderr)
+    base=_script_dir
 config_path=os.path.join(base,'config.json')
 if os.path.exists(config_path):
     cfg=json.load(open(config_path))
@@ -128,13 +136,44 @@ async function settingFlagDefaultOn(env,key){try{const r=await getSetting(env,ke
 async function parallelEnabled(env){return settingFlag(env,"parallel_enabled");}
 async function steerEnabled(env){return settingFlagDefaultOn(env,"steer_enabled");}
 const sessionKey=threadId=>Number(threadId)||0;
+// Stuck queued_local recovery (bug fix): a task acked into the local queue
+// that the processor never picks up (no stage progress for the stale
+// window) must not corrupt queue counts forever. Two hours matches the
+// draft keepalive lifetime cap and is far beyond normal pickup; a task
+// legitimately waiting behind a long task is simply re-offered and ingest
+// deduplicates the local file. Counts and queue listings only include
+// genuinely processable tasks (fresh queued_local); the scheduled job
+// returns stale tasks with a retained payload to 'ready' and cleans up
+// payload-less legacy rows as 'failed'. Cancelled/done tasks are never
+// touched: every recovery update is guarded on status='queued_local'.
+const QUEUED_LOCAL_STALE_MS=2*60*60*1000;
+const queuedLocalCutoff=()=>Date.now()-QUEUED_LOCAL_STALE_MS;
+const openTaskClause=()=>"(status IN ('received','ready','processing','processing_local') OR (status='queued_local' AND updated_at>="+queuedLocalCutoff()+"))";
+async function recoverStuckQueuedLocal(env){
+ try{
+  await ensureSchema(env);
+  const cutoff=queuedLocalCutoff();
+  const rows=await env.DB.prepare("SELECT update_id,kind,payload,attempts FROM updates WHERE kind='task' AND status='queued_local' AND updated_at<? ORDER BY update_id ASC LIMIT 20").bind(cutoff).all();
+  let recovered=0,cleaned=0;
+  for(const r of rows.results||[]){
+    if(r.payload&&Number(r.attempts||0)<10){
+      const u=await env.DB.prepare("UPDATE updates SET status='ready',lease_token=NULL,lease_until=NULL,stage_detail=?,updated_at=? WHERE update_id=? AND status='queued_local' AND updated_at<?").bind("Recovered after being stuck in the local queue; transferred again",Date.now(),r.update_id,cutoff).run();
+      if(u.meta&&u.meta.changes>0){await env.INBOX_QUEUE.send({update_id:r.update_id,kind:r.kind});recovered++;}
+    }else{
+      const u=await env.DB.prepare("UPDATE updates SET status='failed',payload=NULL,status_message_id=NULL,current_stage=7,draft_state='stopped',stage_detail=?,updated_at=? WHERE update_id=? AND status='queued_local' AND updated_at<?").bind("Cleaned up after being stuck in the local queue with no recoverable payload",Date.now(),r.update_id,cutoff).run();
+      if(u.meta&&u.meta.changes>0)cleaned++;
+    }
+  }
+  return {recovered,cleaned};
+ }catch{return {recovered:0,cleaned:0};}
+}
 // Effective thread: stray thread_ids collapse to the general session
 // whenever the threads/parallel flag is off.
 async function effThread(env,threadId){return await parallelEnabled(env)?(threadId||null):null;}
 async function sessionsData(env){
  await ensureSchema(env);
  const parallel=await parallelEnabled(env);
- const rows=await env.DB.prepare(parallel?"SELECT COALESCE(u.thread_id,0) session,u.status,COUNT(*) c,MAX(u.task_title) title,t.name topic_name FROM updates u LEFT JOIN topics t ON t.thread_id=u.thread_id WHERE u.kind='task' AND u.status IN ('received','ready','queued_local','processing','processing_local') GROUP BY session,u.status":"SELECT 0 session,u.status,COUNT(*) c,MAX(u.task_title) title,NULL topic_name FROM updates u WHERE u.kind='task' AND u.status IN ('received','ready','queued_local','processing','processing_local') GROUP BY u.status").all().catch(()=>({results:[]}));
+ const rows=await env.DB.prepare(parallel?"SELECT COALESCE(u.thread_id,0) session,u.status,COUNT(*) c,MAX(u.task_title) title,t.name topic_name FROM updates u LEFT JOIN topics t ON t.thread_id=u.thread_id WHERE u.kind='task' AND "+openTaskClause().replaceAll("status","u.status").replaceAll("updated_at","u.updated_at")+" GROUP BY session,u.status":"SELECT 0 session,u.status,COUNT(*) c,MAX(u.task_title) title,NULL topic_name FROM updates u WHERE u.kind='task' AND "+openTaskClause()+" GROUP BY u.status").all().catch(()=>({results:[]}));
  const bySession={};
  for(const r of rows.results||[]){
    const k=String(r.session);
@@ -196,8 +235,8 @@ async function sendDraft(env,id,textOverride=null){
   if(row.draft_state==="failed"&&textOverride===null)return null; // auto refresh stays silent; an explicit subtask may retry
   const parallel=await parallelEnabled(env);
   const ahead=parallel
-    ?await env.DB.prepare("SELECT COUNT(*) c FROM updates WHERE kind='task' AND status IN ('received','ready','queued_local','processing','processing_local') AND update_id<? AND COALESCE(thread_id,0)=COALESCE(?,0)").bind(id,row.thread_id||null).first()
-    :await env.DB.prepare("SELECT COUNT(*) c FROM updates WHERE kind='task' AND status IN ('received','ready','queued_local','processing','processing_local') AND update_id<?").bind(id).first();
+    ?await env.DB.prepare("SELECT COUNT(*) c FROM updates WHERE kind='task' AND "+openTaskClause()+" AND update_id<? AND COALESCE(thread_id,0)=COALESCE(?,0)").bind(id,row.thread_id||null).first()
+    :await env.DB.prepare("SELECT COUNT(*) c FROM updates WHERE kind='task' AND "+openTaskClause()+" AND update_id<?").bind(id).first();
   if(ahead&&Number(ahead.c)>0)return null; // front task of its session streams (global front when parallel is off)
   const text=draftTextFor(row);
   const hash=sig(text,{});
@@ -217,13 +256,21 @@ async function cancelTask(env,id,processingDetail){
  const row=await env.DB.prepare("SELECT status,status_message_id FROM updates WHERE update_id=?").bind(id).first();
  await env.DB.prepare("INSERT OR REPLACE INTO controls(update_id,action,created_at) VALUES(?,?,?)").bind(id,"cancel",Date.now()).run();
  await env.DB.prepare("UPDATE updates SET draft_state='stopped',updated_at=? WHERE update_id=?").bind(Date.now(),id).run().catch(()=>null);
- if(!row)return;
+ if(!row||row.status==="done"||row.status==="cancelled")return;
  if(row.status!=="processing"&&row.status!=="processing_local"){
-   await env.DB.prepare("UPDATE updates SET status='cancelled',payload=NULL,updated_at=? WHERE update_id=?").bind(Date.now(),id).run();
+   // Send the cancellation notice BEFORE marking cancelled: finalizeStatus
+   // refuses cancelled tasks, so marking first would swallow the message.
    if(row.status_message_id)await finalizeStatus(env,id,"🛑 <b>Task cancelled</b>","HTML",{quick:false});
- }else if(row.status_message_id){
-   await env.DB.prepare("UPDATE updates SET stage_detail=?,updated_at=? WHERE update_id=?").bind(processingDetail,Date.now(),id).run();
-   if(await acquireStatusLock(env,id,2000)){try{await renderStatus(env,id);}finally{await releaseStatusLock(env,id);}}
+   await env.DB.prepare("UPDATE updates SET status='cancelled',payload=NULL,updated_at=? WHERE update_id=?").bind(Date.now(),id).run();
+ }else{
+   // Cancel-while-processing fix: mark cancelled immediately so the agent's
+   // later finalize is refused instead of delivering a result and looping.
+   await env.DB.prepare("UPDATE updates SET status='cancelled',payload=NULL,stage_detail=?,updated_at=? WHERE update_id=? AND status IN ('processing','processing_local')").bind(processingDetail,Date.now(),id).run();
+   if(row.status_message_id){
+     await tg(env,"editMessageText",{chat_id:OWNER_CHAT_ID,message_id:row.status_message_id,parse_mode:"HTML",text:"🛑 <b>Task cancelled</b>",reply_markup:{inline_keyboard:[]}}).catch(()=>null);
+     await env.DB.prepare("DELETE FROM bot_messages WHERE message_id=?").bind(row.status_message_id).run().catch(()=>null);
+     await env.DB.prepare("UPDATE updates SET status_message_id=NULL,updated_at=? WHERE update_id=? AND status='cancelled'").bind(Date.now(),id).run().catch(()=>null);
+   }
  }
 }
 // Button colour system (Telegram style: primary=blue info/main action, success=green confirm/publish, danger=red cancel/destructive)
@@ -292,11 +339,13 @@ async function finalizeStatus(env,id,text,parseMode="HTML",opts={}){
  const pre=await env.DB.prepare("SELECT status,final_via,final_message_id,status_edits FROM updates WHERE update_id=?").bind(id).first().catch(()=>null);
  if(!pre)return {ok:false,error:"task_missing"};
  if(pre.status==="done")return {ok:true,finalized:true,duplicate:true,via:pre.final_via||null,message_id:pre.final_message_id||null,status_message_id:null,status_deleted:false,status_edits:Number(pre.status_edits)||0,converted_steers:[]};
+ if(pre.status==="cancelled")return {ok:true,finalized:false,cancelled:true,via:null,message_id:null,status_message_id:null,status_deleted:false,status_edits:Number(pre.status_edits)||0,converted_steers:[]};
  if(!await acquireStatusLock(env,id,5000))return {ok:false,error:"status_busy"};
  try{
    const row=await env.DB.prepare("SELECT status,status_message_id,current_stage,status_edits,thread_id,final_text,final_message_id,final_via FROM updates WHERE update_id=?").bind(id).first().catch(()=>null);
    if(!row)return {ok:false,error:"task_missing"};
    if(row.status==="done")return {ok:true,finalized:true,duplicate:true,via:row.final_via||null,message_id:row.final_message_id||null,status_message_id:null,status_deleted:false,status_edits:Number(row.status_edits)||0,converted_steers:[]};
+   if(row.status==="cancelled")return {ok:true,finalized:false,cancelled:true,via:null,message_id:null,status_message_id:null,status_deleted:false,status_edits:Number(row.status_edits)||0,converted_steers:[]};
    const previousStage=Number(row.current_stage)||6;
    const thread=await effThread(env,row.thread_id||null);
    const ownerMsg=await env.DB.prepare("SELECT message_id FROM bot_messages WHERE update_id=? AND role='owner' ORDER BY message_id DESC LIMIT 1").bind(id).first().catch(()=>null);
@@ -304,8 +353,8 @@ async function finalizeStatus(env,id,text,parseMode="HTML",opts={}){
    if(replyTo&&replyTo<0){const tgt=await env.DB.prepare("SELECT reply_to_message_id FROM bot_messages WHERE message_id=?").bind(replyTo).first().catch(()=>null);replyTo=tgt?.reply_to_message_id||null;}
    const rich=parseMode==="RICH";
    const finalText=String(text||row.final_text||"✅ Done").slice(0,rich?32768:4096);
-   await env.DB.prepare("UPDATE updates SET final_text=?,current_stage=7,stage_detail='Delivered',draft_state='done',draft_text=NULL,updated_at=? WHERE update_id=?").bind(finalText,Date.now(),id).run().catch(()=>null);
-   const markDone=async(messageId,via)=>{await env.DB.prepare("UPDATE updates SET status='done',status_message_id=NULL,current_stage=7,stage_detail='Delivered',draft_state='done',draft_text=NULL,final_message_id=?,final_via=?,updated_at=? WHERE update_id=?").bind(messageId,via,Date.now(),id).run().catch(()=>null);};
+   await env.DB.prepare("UPDATE updates SET final_text=?,current_stage=7,stage_detail='Delivered',draft_state='done',draft_text=NULL,updated_at=? WHERE update_id=? AND status<>'cancelled'").bind(finalText,Date.now(),id).run().catch(()=>null);
+   const markDone=async(messageId,via)=>{await env.DB.prepare("UPDATE updates SET status='done',status_message_id=NULL,current_stage=7,stage_detail='Delivered',draft_state='done',draft_text=NULL,final_message_id=?,final_via=?,updated_at=? WHERE update_id=? AND status<>'cancelled'").bind(messageId,via,Date.now(),id).run().catch(()=>null);};
    const threadExtra=thread?{message_thread_id:thread}:{};
    let sent=null;
    if(rich){
@@ -365,13 +414,13 @@ async function draftTick(env,id){
  try{if(row.draft_state!=="stopped"&&row.draft_state!=="failed"&&Date.now()-Number(row.draft_updated_at||0)>15000)await sendDraft(env,id);}catch{}
  await env.INBOX_QUEUE.send({type:"animate",update_id:id},{delaySeconds:5});
 }
-async function counts(env){const r=await env.DB.prepare("SELECT status,COUNT(*) c FROM updates WHERE kind='task' AND status IN ('received','ready','queued_local','processing','processing_local') GROUP BY status").all();const out={received:0,ready:0,queued:0,processing:0};for(const row of r.results||[]){if(row.status==="queued_local")out.queued+=row.c;else if(row.status==="processing_local")out.processing+=row.c;else out[row.status]+=row.c;}out.open=out.received+out.ready+out.queued+out.processing;return out;}
+async function counts(env){const r=await env.DB.prepare("SELECT status,COUNT(*) c FROM updates WHERE kind='task' AND "+openTaskClause()+" GROUP BY status").all();const out={received:0,ready:0,queued:0,processing:0};for(const row of r.results||[]){if(row.status==="queued_local")out.queued+=row.c;else if(row.status==="processing_local")out.processing+=row.c;else out[row.status]+=row.c;}out.open=out.received+out.ready+out.queued+out.processing;const stuck=await env.DB.prepare("SELECT COUNT(*) c FROM updates WHERE kind='task' AND status='queued_local' AND updated_at<?").bind(queuedLocalCutoff()).first().catch(()=>({c:0}));out.stuck_queued_local=Number(stuck?.c||0);return out;}
 function formatDateTime(ts){try{return new Intl.DateTimeFormat("en-US",{timeZone:TIME_ZONE,weekday:"long",day:"numeric",month:"long",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date(ts));}catch{return new Date(ts).toISOString();}}
 async function statusText(env){const c=await counts(env);const dayStart=Date.now()-((Date.now()+12600000)%86400000);const done=await env.DB.prepare("SELECT COUNT(*) c,MAX(updated_at) last FROM updates WHERE kind='task' AND status='done' AND updated_at>=?").bind(dayStart).first();return `🤖 <b>Bot status</b>\n${SEP}\n🟢 <b>Connection:</b> active and ready for messages\n📥 <b>Waiting in queue:</b> ${c.received+c.ready+c.queued}\n⚙️ <b>In progress:</b> ${c.processing}\n🧾 <b>Open tasks:</b> ${c.open}\n✅ <b>Done today:</b> ${done?.c||0}\n📣 <b>Destination channel:</b> ${CHANNEL_USERNAME?"@"+esc(CHANNEL_USERNAME):"not set yet"}`;}
 async function queueText(env){
  await ensureSchema(env);
  const parallel=await parallelEnabled(env);
- const rows=await env.DB.prepare(parallel?"SELECT u.update_id,u.status,u.task_title,u.current_stage,u.stage_detail,u.created_at,COALESCE(u.thread_id,0) session,t.name topic_name FROM updates u LEFT JOIN topics t ON t.thread_id=u.thread_id WHERE u.kind='task' AND u.status IN ('received','ready','queued_local','processing','processing_local') ORDER BY session ASC,u.update_id ASC LIMIT 30":"SELECT u.update_id,u.status,u.task_title,u.current_stage,u.stage_detail,u.created_at,0 session,NULL topic_name FROM updates u WHERE u.kind='task' AND u.status IN ('received','ready','queued_local','processing','processing_local') ORDER BY u.update_id ASC LIMIT 30").all();
+ const rows=await env.DB.prepare(parallel?"SELECT u.update_id,u.status,u.task_title,u.current_stage,u.stage_detail,u.created_at,COALESCE(u.thread_id,0) session,t.name topic_name FROM updates u LEFT JOIN topics t ON t.thread_id=u.thread_id WHERE u.kind='task' AND "+openTaskClause().replaceAll("status","u.status").replaceAll("updated_at","u.updated_at")+" ORDER BY session ASC,u.update_id ASC LIMIT 30":"SELECT u.update_id,u.status,u.task_title,u.current_stage,u.stage_detail,u.created_at,0 session,NULL topic_name FROM updates u WHERE u.kind='task' AND "+openTaskClause()+" ORDER BY u.update_id ASC LIMIT 30").all();
  const list=rows.results||[];
  if(!list.length){const last=await env.DB.prepare("SELECT task_title,updated_at FROM updates WHERE kind='task' AND status='done' ORDER BY updated_at DESC LIMIT 1").first();return `🧾 <b>Task queue</b>\n${SEP}\n🕊️ The queue is empty; no open or stuck tasks.${last?`\n\n✅ <b>Last completed task:</b> ${esc(last.task_title||"Telegram task")}`:""}\n`;}
  const groups=new Map();
@@ -1206,7 +1255,7 @@ async function validateInitData(env,initData){
 async function miniappState(env){
  const d=await dashboardData(env);
  const parallel=d.parallel_enabled;
- const tasks=await env.DB.prepare("SELECT u.update_id,u.status,u.task_title,u.current_stage,u.stage_detail,COALESCE(u.thread_id,0) session,t.name topic_name FROM updates u LEFT JOIN topics t ON t.thread_id=u.thread_id WHERE u.kind='task' AND u.status IN ('received','ready','queued_local','processing','processing_local') ORDER BY u.update_id ASC LIMIT 30").all().catch(()=>({results:[]}));
+ const tasks=await env.DB.prepare("SELECT u.update_id,u.status,u.task_title,u.current_stage,u.stage_detail,COALESCE(u.thread_id,0) session,t.name topic_name FROM updates u LEFT JOIN topics t ON t.thread_id=u.thread_id WHERE u.kind='task' AND "+openTaskClause().replaceAll("status","u.status").replaceAll("updated_at","u.updated_at")+" ORDER BY u.update_id ASC LIMIT 30").all().catch(()=>({results:[]}));
  const rems=await env.DB.prepare("SELECT id,kind,text,due_at FROM reminders WHERE status='pending' ORDER BY due_at ASC LIMIT 20").all().catch(()=>({results:[]}));
  const chks=await env.DB.prepare("SELECT id,title,items FROM checklists ORDER BY updated_at DESC LIMIT 10").all().catch(()=>({results:[]}));
  return {ok:true,dashboard:d,
@@ -1771,8 +1820,8 @@ async function enqueue(env,update,kind,opts={}){
    opts.instantTitle=instantTitle;
    const parallel=await parallelEnabled(env);
    const aheadRow=parallel
-     ?await env.DB.prepare("SELECT COUNT(*) c FROM updates WHERE kind='task' AND status IN ('received','ready','queued_local','processing','processing_local') AND update_id<? AND COALESCE(thread_id,0)=COALESCE(?,0)").bind(update.update_id,threadId).first()
-     :await env.DB.prepare("SELECT COUNT(*) c FROM updates WHERE kind='task' AND status IN ('received','ready','queued_local','processing','processing_local') AND update_id<?").bind(update.update_id).first();
+     ?await env.DB.prepare("SELECT COUNT(*) c FROM updates WHERE kind='task' AND "+openTaskClause()+" AND update_id<? AND COALESCE(thread_id,0)=COALESCE(?,0)").bind(update.update_id,threadId).first()
+     :await env.DB.prepare("SELECT COUNT(*) c FROM updates WHERE kind='task' AND "+openTaskClause()+" AND update_id<?").bind(update.update_id).first();
    const ahead=Number(aheadRow?.c||0);
    const detail=ahead===0?"Message received and being transferred to Muse":(parallel?`In this thread queue; ${ahead} task(s) ahead`:`In queue; ${ahead} task(s) ahead`);
    await env.DB.prepare("UPDATE updates SET stage_detail=?,updated_at=? WHERE update_id=?").bind(detail,Date.now(),update.update_id).run();
@@ -2103,7 +2152,10 @@ async function handleMuse(request,env,path){
  if(parsedBody.tooLarge)return json({ok:false},413);
  let body=parsedBody.value||{};
  if(path==="/muse/ack"&&request.method==="POST"){
-   const r=await env.DB.prepare("UPDATE updates SET status=CASE WHEN kind='task' THEN 'queued_local' ELSE 'done' END,payload=NULL,lease_token=NULL,lease_until=NULL,updated_at=? WHERE update_id=? AND lease_token=?").bind(Date.now(),body.update_id,body.lease_token).run();
+   // Task payload is retained while queued_local so a stuck task can be
+   // recovered to 'ready' with its original update; it is cleared on
+   // cancel/failure and by retention cleanup. Events clear immediately.
+   const r=await env.DB.prepare("UPDATE updates SET status=CASE WHEN kind='task' THEN 'queued_local' ELSE 'done' END,payload=CASE WHEN kind='task' THEN payload ELSE NULL END,lease_token=NULL,lease_until=NULL,updated_at=? WHERE update_id=? AND lease_token=? AND status='processing'").bind(Date.now(),body.update_id,body.lease_token).run();
    return json({ok:!!r.meta&&r.meta.changes>0});
  }
 
@@ -2126,8 +2178,9 @@ async function handleMuse(request,env,path){
    const detail=String(body.detail||"").slice(0,300);
    if(current>6)return json(await finalizeStatus(env,body.update_id,detail||"✅ <b>Done</b>"));
    await ensureSchema(env);
-   if(body.title!==undefined){const t=cleanTaskTitle(body.title||"");if(t)await env.DB.prepare("UPDATE updates SET task_title=? WHERE update_id=?").bind(t,body.update_id).run().catch(()=>null);}
-   await env.DB.prepare("UPDATE updates SET current_stage=?,stage_detail=?,status=CASE WHEN ? >= 5 THEN 'processing_local' ELSE status END,updated_at=? WHERE update_id=?").bind(current,detail,current,Date.now(),body.update_id).run();
+   if(body.title!==undefined){const t=cleanTaskTitle(body.title||"");if(t)await env.DB.prepare("UPDATE updates SET task_title=? WHERE update_id=? AND status NOT IN ('done','cancelled')").bind(t,body.update_id).run().catch(()=>null);}
+   const stageUpd=await env.DB.prepare("UPDATE updates SET current_stage=?,stage_detail=?,status=CASE WHEN ? >= 5 THEN 'processing_local' ELSE status END,updated_at=? WHERE update_id=? AND status NOT IN ('done','cancelled')").bind(current,detail,current,Date.now(),body.update_id).run();
+   if(!stageUpd.meta||!stageUpd.meta.changes){const st=await env.DB.prepare("SELECT status FROM updates WHERE update_id=?").bind(body.update_id).first().catch(()=>null);return json({ok:false,cancelled:st?.status==="cancelled",status:st?.status||null});}
    if(current>=4)await ensureStatusNotification(env,body.update_id);
    let edited=null;
    if(await acquireStatusLock(env,body.update_id,2000)){try{edited=await renderStatus(env,body.update_id);}finally{await releaseStatusLock(env,body.update_id);}}
@@ -2364,6 +2417,7 @@ export default {
    ctx.waitUntil(cfCount(env,"scheduled_runs"));
    ctx.waitUntil(processDueReminders(env).catch(()=>null));
    ctx.waitUntil(sweepReceived(env).catch(()=>null));
+   ctx.waitUntil(recoverStuckQueuedLocal(env).catch(()=>null));
    ctx.waitUntil(retentionCleanup(env).catch(()=>null));
  },
  async queue(batch,env){

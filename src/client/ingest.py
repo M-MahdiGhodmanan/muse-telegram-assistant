@@ -1,8 +1,43 @@
 #!/usr/bin/env python3
 import importlib.util, json, os, sys, tempfile
-BASE=os.environ.get('BOT_HOME',os.path.dirname(os.path.abspath(__file__)))
+# Queue-path resolution (bug fix): the script/config directory is NOT always
+# the bot home. In the skill layout the client scripts live in
+# <bot-home>/cloudflare/ while the processor reads <bot-home>/telegram-queue/;
+# deriving the queue from the script directory stranded task files under
+# cloudflare/telegram-queue where the processor never looks. Rules:
+#   1. BOT_HOME set: it is the bot home (queue = $BOT_HOME/telegram-queue),
+#      except a BOT_HOME ending in "cloudflare" is corrected to its parent
+#      with a loud warning (that is the script directory, not the home).
+#   2. BOT_HOME unset: safe default is the script directory, or its parent
+#      when the script directory is named "cloudflare". Never a guessed
+#      relative path.
+#   3. Validation: if the chosen queue differs from the queue the processor
+#      is expected to read (derived from the script location) and that
+#      expected queue already exists, warn loudly on stderr and in the
+#      JSON result instead of silently writing where nobody reads.
+SCRIPT_DIR=os.path.dirname(os.path.abspath(__file__))
+WARNINGS=[]
+def _warn(msg):
+    WARNINGS.append(msg)
+    print('WARNING: '+msg,file=sys.stderr)
+def _derived_home():
+    return os.path.dirname(SCRIPT_DIR) if os.path.basename(SCRIPT_DIR)=='cloudflare' else SCRIPT_DIR
+_env_home=os.environ.get('BOT_HOME','').strip()
+if _env_home:
+    BASE=os.path.abspath(os.path.expanduser(_env_home))
+    if os.path.basename(BASE)=='cloudflare':
+        _warn('BOT_HOME points at the cloudflare script directory (%s); using its parent as the bot home so the queue matches the processor path.'%BASE)
+        BASE=os.path.dirname(BASE)
+else:
+    BASE=_derived_home()
 QUEUE=os.path.join(BASE,'telegram-queue')
-spec=importlib.util.spec_from_file_location('client',os.path.join(BASE,'client.py'))
+_expected_queue=os.path.join(_derived_home(),'telegram-queue')
+if os.path.abspath(QUEUE)!=os.path.abspath(_expected_queue) and os.path.isdir(_expected_queue):
+    _warn('queue path mismatch: ingest will write to %s but the processor is expected to read %s; check BOT_HOME.'%(QUEUE,_expected_queue))
+_client_path=os.path.join(SCRIPT_DIR,'client.py')
+if not os.path.exists(_client_path):
+    _client_path=os.path.join(BASE,'client.py')
+spec=importlib.util.spec_from_file_location('client',_client_path)
 client=importlib.util.module_from_spec(spec);spec.loader.exec_module(client)
 for d in ['pending','processing','done','events','control']:
     os.makedirs(os.path.join(QUEUE,d),exist_ok=True)
@@ -16,7 +51,7 @@ except Exception as e:
     print(json.dumps({'ok':False,'error':type(e).__name__}));sys.exit(1)
 item=data.get('item') if isinstance(data,dict) else None
 if not item:
-    print(json.dumps({'ok':True,'item':None,'counts':data.get('counts',{})}));sys.exit(0)
+    print(json.dumps({'ok':True,'item':None,'counts':data.get('counts',{}),'queue':QUEUE,'warnings':WARNINGS}));sys.exit(0)
 if not isinstance(item.get('update_id'),int) or isinstance(item.get('update_id'),bool) or item['update_id']==0:
     print(json.dumps({'ok':False,'error':'invalid_update_id'}));sys.exit(1)
 uid=str(item['update_id'])
@@ -53,4 +88,4 @@ if kind=='task' and item.get('status_message_id'):
         client.muse('/muse/stage',body={'update_id':item['update_id'],'current':4,'detail':detail})
     except Exception:
         pass
-print(json.dumps({'ok':True,'ack_ok':ack_ok,'item':{'update_id':item['update_id'],'kind':kind},'counts':data.get('counts',{})}))
+print(json.dumps({'ok':True,'ack_ok':ack_ok,'item':{'update_id':item['update_id'],'kind':kind},'counts':data.get('counts',{}),'queue':QUEUE,'warnings':WARNINGS}))
